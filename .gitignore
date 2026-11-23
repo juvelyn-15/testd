@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.ipynb_checkpoints/
+.DS_Store
+data/
+checkpoints/
+results/**/*
+!results/.gitkeep
+*.pt
+*.pth
+*.keras
+*.weights.h5
+.ruff_cache/
+/DEEP_LEARNING_FINAL_HANDOFF.md

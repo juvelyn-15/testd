@@ -1,0 +1,8 @@
+tensorflow>=2.18,<3
+numpy>=1.26,<2.1
+pandas>=2.2,<3
+pyarrow>=15
+Pillow>=10
+h5py>=3.10
+matplotlib>=3.8
+pytest>=8
