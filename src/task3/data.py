@@ -1,5 +1,4 @@
 import math
-import random
 from pathlib import Path
 
 import h5py
@@ -8,14 +7,38 @@ from PIL import Image, ImageEnhance
 from tensorflow.keras.utils import PyDataset
 
 
-PAD, EOS = 10, 11
-VOCAB_SIZE = 12
+TOKENS = tuple("0123456789") + ("<PAD>", "<EOS>", "<SOS>")
+TOKEN_TO_ID = {token: index for index, token in enumerate(TOKENS)}
+ID_TO_TOKEN = {index: token for token, index in TOKEN_TO_ID.items()}
+
+PAD = TOKEN_TO_ID["<PAD>"]
+EOS = TOKEN_TO_ID["<EOS>"]
+SOS = TOKEN_TO_ID["<SOS>"]
+VOCAB_SIZE = len(TOKENS)
 
 
-def read_annotations(root):
-    root = Path(root)
+def encode_label(label):
+    """Convert a digit string to token IDs, including EOS."""
+    return [TOKEN_TO_ID[digit] for digit in label] + [EOS]
+
+
+def decode_tokens(tokens):
+    """Convert token IDs back to a digit string, stopping at EOS."""
+    text = ""
+    for token_id in tokens:
+        token = ID_TO_TOKEN[int(token_id)]
+        if token == "<EOS>":
+            break
+        if token not in {"<PAD>", "<SOS>"}:
+            text += token
+    return text
+
+
+def read_annotations(folder):
+    """Read SVHN labels and bounding boxes from one train/test folder."""
+    folder = Path(folder)
     records = []
-    with h5py.File(root / "digitStruct.mat", "r") as file:
+    with h5py.File(folder / "digitStruct.mat", "r") as file:
         names = file["digitStruct/name"]
         boxes = file["digitStruct/bbox"]
         for index in range(len(names)):
@@ -28,102 +51,98 @@ def read_annotations(root):
                     fields[key] = [float(file[ref][0, 0]) for ref in values[()].ravel()]
                 else:
                     fields[key] = values[()].ravel().tolist()
+
             order = np.argsort(fields["left"], kind="stable")
             label = "".join(str(int(fields["label"][i]) % 10) for i in order)
             left = min(fields["left"])
             top = min(fields["top"])
-            right = max(a + b for a, b in zip(fields["left"], fields["width"]))
-            bottom = max(a + b for a, b in zip(fields["top"], fields["height"]))
+            right = max(x + width for x, width in zip(fields["left"], fields["width"]))
+            bottom = max(y + height for y, height in zip(fields["top"], fields["height"]))
             records.append(
-                {
-                    "path": root / name,
-                    "label": label,
-                    "bbox": (left, top, right, bottom),
-                }
+                {"path": folder / name, "label": label, "bbox": (left, top, right, bottom)}
             )
     return records
 
 
-def prepare_image(image, bbox, augment=False):
+def prepare_image(image, bbox, augment=False, rng=None):
+    """Crop one house number, resize it, and pad it to RGB 64x128."""
     left, top, right, bottom = bbox
-    margin_x, margin_y = (right - left) * 0.05, (bottom - top) * 0.05
-    crop = (
+    margin_x = (right - left) * 0.05
+    margin_y = (bottom - top) * 0.05
+    image = image.crop((
         max(0, math.floor(left - margin_x)),
         max(0, math.floor(top - margin_y)),
         min(image.width, math.ceil(right + margin_x)),
         min(image.height, math.ceil(bottom + margin_y)),
-    )
-    image = image.crop(crop)
+    ))
     scale = min(128 / image.width, 64 / image.height)
     image = image.resize(
         (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
         Image.Resampling.BILINEAR,
     )
     if augment:
-        image = ImageEnhance.Brightness(image).enhance(random.uniform(0.9, 1.1))
-        image = ImageEnhance.Contrast(image).enhance(random.uniform(0.9, 1.1))
+        rng = rng or np.random.default_rng()
+        image = ImageEnhance.Brightness(image).enhance(rng.uniform(0.9, 1.1))
+        image = ImageEnhance.Contrast(image).enhance(rng.uniform(0.9, 1.1))
+
     canvas = Image.new("RGB", (128, 64))
     canvas.paste(image, ((128 - image.width) // 2, (64 - image.height) // 2))
-    return np.asarray(canvas, dtype=np.float32) / 255
+    return np.asarray(canvas, dtype=np.float32) / 255.0
 
 
-def decode_tokens(tokens):
-    text = ""
-    for token in tokens:
-        if token == EOS:
-            break
-        if token < 10:
-            text += str(token)
-    return text
+def make_targets(records, max_digits):
+    """Make target tokens and teacher-forcing inputs for one batch."""
+    targets = []
+    for record in records:
+        tokens = encode_label(record["label"])
+        targets.append(tokens + [PAD] * (max_digits + 1 - len(tokens)))
+    targets = np.asarray(targets, dtype=np.int32)
+    decoder_input = np.concatenate(
+        [np.full((len(targets), 1), SOS, dtype=np.int32), targets[:, :-1]], axis=1
+    )
+    weights = (targets != PAD).astype(np.float32)
+    return decoder_input, targets, weights
 
 
 class SVHNDataset(PyDataset):
-    def __init__(
-        self, records, max_digits, model_name="cnn_lstm", batch_size=64, augment=False
-    ):
+    """Small Keras dataset that reads one batch of SVHN images at a time."""
+
+    def __init__(self, records, max_digits, batch_size=64, augment=False, seed=42):
         super().__init__()
         self.records = records
         self.max_digits = max_digits
-        self.model_name = model_name
         self.batch_size = batch_size
         self.augment = augment
-        if any(len(record["label"]) > max_digits for record in records):
-            raise ValueError("A label exceeds the model's maximum sequence length")
+        self.seed = seed
 
     def __len__(self):
         return math.ceil(len(self.records) / self.batch_size)
 
     def __getitem__(self, index):
-        records = self.records[index * self.batch_size : (index + 1) * self.batch_size]
-        images, labels = [], []
-        for record in records:
+        start = index * self.batch_size
+        batch_records = self.records[start : start + self.batch_size]
+        rng = np.random.default_rng(self.seed + index)
+        images = []
+        for record in batch_records:
             with Image.open(record["path"]) as image:
                 images.append(
-                    prepare_image(image.convert("RGB"), record["bbox"], self.augment)
+                    prepare_image(image.convert("RGB"), record["bbox"], self.augment, rng)
                 )
-            tokens = [int(char) for char in record["label"]] + [EOS]
-            labels.append(tokens + [PAD] * (self.max_digits + 1 - len(tokens)))
-        x = np.asarray(images, dtype=np.float32)
-        y = np.asarray(labels, dtype=np.int32)
-        if self.model_name == "fixed_heads":
-            lengths = np.asarray([len(record["label"]) for record in records])
-            targets = {"length": lengths - 1}
-            weights = {"length": np.ones(len(records), dtype=np.float32)}
-            for position in range(self.max_digits):
-                name = f"digit_{position}"
-                targets[name] = np.where(position < lengths, y[:, position], 0)
-                weights[name] = (position < lengths).astype(np.float32)
-            return x, targets, weights
-        return x, y, (y != PAD).astype(np.float32)
+        decoder_input, targets, weights = make_targets(batch_records, self.max_digits)
+        return (np.asarray(images, dtype=np.float32), decoder_input), targets, weights
 
 
-def load_svhn(root, split_seed=42):
-    root = Path(root)
-    original_train = read_annotations(root / "train")
-    test = read_annotations(root / "test")
-    indices = np.random.default_rng(split_seed).permutation(len(original_train))
+def load_svhn(data_dir, split_seed=42):
+    """Read annotations and split SVHN train data into train and validation."""
+    data_dir = Path(data_dir)
+    all_train = read_annotations(data_dir / "train")
+    test = read_annotations(data_dir / "test")
+    indices = np.random.default_rng(split_seed).permutation(len(all_train))
     train_count = int(0.9 * len(indices))
-    train = [original_train[i] for i in indices[:train_count]]
-    validation = [original_train[i] for i in indices[train_count:]]
-    max_digits = max(len(record["label"]) for record in original_train)
-    return {"train": train, "validation": validation, "test": test}, max_digits
+    records = {
+        "train": [all_train[i] for i in indices[:train_count]],
+        "validation": [all_train[i] for i in indices[train_count:]],
+        "test": test,
+    }
+    max_digits = max(len(record["label"]) for record in all_train)
+    return records, max_digits

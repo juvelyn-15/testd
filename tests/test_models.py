@@ -1,92 +1,109 @@
 import numpy as np
 import pytest
-import tensorflow as tf
 from tensorflow.keras.losses import SparseCategoricalCrossentropy
 from tensorflow.keras.models import load_model
 
-from src.task2.models.bilstm import build_model as build_bilstm
-from src.task2.models.gru import build_model as build_gru
-from src.task2.models.lstm import build_model as build_lstm
-from src.task2.models.lstm_attention import build_model as build_lstm_attention
-from src.task2.models.rnn import build_model as build_rnn
-from src.task3.data import EOS, PAD, VOCAB_SIZE
-from src.task3.evaluate import decode_predictions
-from src.task3.models.cnn_lstm import build_model as build_cnn_lstm
-from src.task3.models.cnn_lstm_attention import build_model as build_cnn_lstm_attention
-from src.task3.models.fixed_heads import build_model as build_fixed_heads
-
-
-@pytest.mark.parametrize(
-    "name,build_model",
-    [
-        ("rnn", build_rnn),
-        ("gru", build_gru),
-        ("lstm", build_lstm),
-        ("bilstm", build_bilstm),
-        ("lstm_attention", build_lstm_attention),
-    ],
+from src.task3.data import EOS, PAD, SOS, VOCAB_SIZE
+from src.task3.baselines import (
+    FixedHeadsDataset,
+    build_fixed_heads,
+    decode_fixed_heads,
+    most_common_label,
+    recognition_metrics,
 )
-def test_forecaster_trains_and_reloads(name, build_model, tmp_path):
-    model = build_model()
-    x = np.random.default_rng(42).normal(size=(2, 36, 21)).astype("float32")
-    y = np.zeros((2, 5, 1), dtype="float32")
-    model.compile(optimizer="adam", loss="mse")
-    assert np.isfinite(model.train_on_batch(x, y))
-    expected = model(x, training=False).numpy()
-    assert expected.shape == (2, 5, 1)
-    path = tmp_path / f"{name}.keras"
+from src.task3.model import build_model, predict_tokens
+
+
+@pytest.mark.parametrize("use_attention", [False, True])
+def test_recognizer_trains_and_reloads(use_attention, tmp_path):
+    model = build_model(max_len=4, use_attention=use_attention, hidden_size=8)
+    model.compile(optimizer="adam", loss=SparseCategoricalCrossentropy(from_logits=True))
+    images = np.random.default_rng(42).random((2, 64, 128, 3), dtype=np.float32)
+    decoder_input = np.array([[SOS, 0, 1, EOS], [SOS, 2, 4, 5]], dtype=np.int32)
+    targets = np.array([[0, 1, EOS, PAD], [2, 4, 5, EOS]], dtype=np.int32)
+    weights = (targets != PAD).astype(np.float32)
+    loss = model.train_on_batch([images, decoder_input], targets, sample_weight=weights)
+    assert np.isfinite(loss).all()
+    expected = model([images, decoder_input], training=False).numpy()
+    assert expected.shape == (2, 4, VOCAB_SIZE)
+
+    path = tmp_path / f"attention_{use_attention}.keras"
     model.save(path)
     restored = load_model(path, compile=False)
-    np.testing.assert_allclose(restored(x, training=False), expected, atol=1e-6)
-
-
-@pytest.mark.parametrize(
-    "name,build_model",
-    [
-        ("fixed_heads", build_fixed_heads),
-        ("cnn_lstm", build_cnn_lstm),
-        ("cnn_lstm_attention", build_cnn_lstm_attention),
-    ],
-)
-def test_recognizer_trains_and_reloads(name, build_model, tmp_path):
-    model = build_model(max_digits=3)
-    if name == "fixed_heads":
-        loss = {
-            key: SparseCategoricalCrossentropy(from_logits=True)
-            for key in model.output_names
-        }
-    else:
-        loss = SparseCategoricalCrossentropy(from_logits=True)
-    model.compile(optimizer="adam", loss=loss)
-    x = np.random.default_rng(42).random((2, 64, 128, 3), dtype=np.float32)
-    if name == "fixed_heads":
-        y = {
-            "length": np.array([1, 2]),
-            "digit_0": np.array([0, 2]),
-            "digit_1": np.array([1, 4]),
-            "digit_2": np.array([0, 5]),
-        }
-        weights = {key: np.ones(2, dtype=np.float32) for key in y}
-        weights["digit_2"][0] = 0
-    else:
-        y = np.array([[0, 1, EOS, PAD], [2, 4, 5, EOS]])
-        weights = (y != PAD).astype(np.float32)
-    loss = model.train_on_batch(x, y, sample_weight=weights, return_dict=True)
-    assert all(np.isfinite(value) for value in loss.values())
-    expected = model(x, training=False)
-    if name != "fixed_heads":
-        assert expected.shape == (2, 4, VOCAB_SIZE)
-    path = tmp_path / f"{name}.keras"
-    model.save(path)
-    restored = load_model(path, compile=False)
-    actual = restored(x, training=False)
-    for first, second in zip(tf.nest.flatten(actual), tf.nest.flatten(expected)):
-        np.testing.assert_allclose(first, second, atol=1e-6)
-    outputs = (
-        {key: value.numpy() for key, value in actual.items()}
-        if isinstance(actual, dict)
-        else actual.numpy()
+    np.testing.assert_allclose(
+        restored([images, decoder_input], training=False), expected, atol=1e-6
     )
-    predictions = decode_predictions(outputs, name, 3)
-    assert len(predictions) == 2
-    assert all(not text or text.isdigit() for text in predictions)
+
+
+def test_autoregressive_prediction_never_returns_control_tokens():
+    model = build_model(max_len=4, hidden_size=8)
+    images = np.zeros((2, 64, 128, 3), dtype=np.float32)
+    tokens = predict_tokens(model, images, max_len=4)
+    assert tokens.shape == (2, 4)
+    assert not np.any(tokens == PAD)
+    assert not np.any(tokens == SOS)
+
+
+def test_fixed_heads_trains_without_decoder_input():
+    model = build_fixed_heads(max_digits=3, hidden_size=8)
+    model.compile(
+        optimizer="adam",
+        loss={
+            "length": "sparse_categorical_crossentropy",
+            "digit_0": "sparse_categorical_crossentropy",
+            "digit_1": "sparse_categorical_crossentropy",
+            "digit_2": "sparse_categorical_crossentropy",
+        },
+    )
+    images = np.random.default_rng(42).random((2, 64, 128, 3), dtype=np.float32)
+    targets = {
+        "length": np.array([1, 2]),
+        "digit_0": np.array([0, 1]),
+        "digit_1": np.array([0, 2]),
+        "digit_2": np.array([0, 0]),
+    }
+    weights = {
+        "length": np.ones(2),
+        "digit_0": np.ones(2),
+        "digit_1": np.ones(2),
+        "digit_2": np.array([0, 1]),
+    }
+    loss = model.train_on_batch(images, targets, sample_weight=weights)
+    assert np.isfinite(loss).all()
+
+
+def test_fixed_heads_decode_preserves_leading_zero():
+    outputs = {
+        "length": np.array([[0.0, 4.0, 0.0]]),
+        "digit_0": np.array([[8.0, 0.0] + [0.0] * 8]),
+        "digit_1": np.array([[0.0, 7.0] + [0.0] * 8]),
+        "digit_2": np.array([[9.0, 1.0] + [0.0] * 8]),
+    }
+    assert decode_fixed_heads(outputs) == ["01"]
+
+
+def test_fixed_heads_dataset_returns_direct_targets(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "1.png"
+    Image.new("RGB", (20, 40)).save(path)
+    records = [{"path": path, "bbox": (0, 0, 20, 40), "label": "01"}]
+    dataset = FixedHeadsDataset(records, max_digits=3, batch_size=1)
+    images, targets, weights = dataset[0]
+    assert images.shape == (1, 64, 128, 3)
+    assert targets["length"].tolist() == [1]
+    assert targets["digit_0"].tolist() == [0]
+    assert targets["digit_1"].tolist() == [1]
+    assert weights["digit_2"].tolist() == [0]
+
+
+def test_baseline_metrics_and_most_common_are_deterministic():
+    scores = recognition_metrics(["01", "123"], ["01", "143"])
+    assert scores["exact_sequence_accuracy"] == pytest.approx(0.5)
+    assert scores["length_accuracy"] == 1
+    assert "r2" not in scores
+    assert "mae" not in scores
+    assert "rmse" not in scores
+
+    records = [{"label": "12"}, {"label": "03"}, {"label": "12"}, {"label": "03"}]
+    assert most_common_label(records) == "03"
