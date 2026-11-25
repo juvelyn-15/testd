@@ -6,7 +6,7 @@ Mỗi model trong một file `.py`, dùng `compile()`, `fit()` và `predict()`.
 
 ## Cài đặt
 
-Chạy các lệnh từ `DL-group5/`, dùng Python 3.10-3.12.
+Chạy các lệnh từ `DL-group5/`, khuyến nghị Python 3.10 hoặc 3.11.
 
 ```bash
 python -m venv .venv
@@ -30,7 +30,7 @@ data/
 ```
 
 Weather từ [ts-arena/weather](https://huggingface.co/datasets/ts-arena/weather).
-SVHN là Full Numbers tương ứng [Kaggle](https://www.kaggle.com/datasets/stanfordu/street-view-house-numbers), tải từ [Stanford gốc](https://ufldl.stanford.edu/housenumbers/) vì endpoint tải Kaggle trả HTTP 404.
+SVHN là Full Numbers tương ứng [Kaggle](https://www.kaggle.com/datasets/stanfordu/street-view-house-numbers), tải từ [Stanford gốc](https://ufldl.stanford.edu/housenumbers/) vì endpoint tải Kaggle trả HTTP 404. Tải `train.tar.gz` và `test.tar.gz`, giải nén chúng rồi đặt hai thư mục `train/` và `test/` vào `data/task3/`; mỗi thư mục phải có ảnh PNG và `digitStruct.mat`.
 Không dùng extra hoặc ảnh single-digit `*_32x32.mat`.
 Dữ liệu gốc không bị sửa; mọi xử lý chỉ thực hiện trong bộ nhớ khi chạy model.
 `data/` chỉ chứa dữ liệu và annotation, không có download script hoặc archive đã giải nén.
@@ -72,46 +72,46 @@ Chạy lại cùng model, input length và seed sẽ ghi đè kết quả của 
 ## Task 3
 
 ```bash
-python src/task3/models/fixed_heads.py
-python src/task3/models/cnn_lstm.py
-python src/task3/models/cnn_lstm_attention.py
+python src/task3/model.py
 ```
 
-Sửa `config` ở đầu file tương ứng để đổi seed, batch size, số epoch và các siêu tham số.
-Mỗi file tự train, lưu best checkpoint và đánh giá test.
+Sửa các hằng số ở đầu `src/task3/model.py` để đổi seed, batch size, epoch và các siêu tham số.
+Script lần lượt huấn luyện hai model: CNN encoder + LSTM decoder và CNN encoder + LSTM decoder với attention.
+Best checkpoint của từng model được lưu trong `checkpoints/task3/`.
 
-Ba model dùng chung CNN 3 blocks Conv2D/MaxPooling2D trong `src/task3/encoder.py`.
-Baseline dùng head độ dài và head riêng cho từng vị trí chữ số.
-Hai model LSTM dùng context CNN → RepeatVector → LSTM → TimeDistributed(Dense), thêm Luong Attention ở model thứ ba.
-Các model dùng `Sequential` hoặc Functional API, không cần custom train loop.
+CNN có ba block Conv2D/MaxPooling. Decoder là LSTM tự hồi quy: khi train dùng teacher forcing, khi dự đoán thì token dự đoán ở bước trước là input cho bước sau.
+Model attention dùng output LSTM làm query để tập trung vào 16 vector đặc trưng theo chiều ngang ảnh.
 
 Parser đọc HDF5 `digitStruct.mat`, đổi nhãn 10 thành 0 và sắp chữ số từ trái qua phải.
 Crop vùng toàn chuỗi với lề 5%, giữ tỉ lệ, pad về RGB 64 x 128; Keras nhận `(batch, 64, 128, 3)`.
 Train chỉ tăng/giảm sáng và tương phản nhẹ.
 Chia train thành 30.061 train / 3.341 validation trong bộ nhớ với seed 42, giữ nguyên test gốc.
 Đọc ảnh theo batch bằng `PyDataset`; không nạp toàn bộ ảnh vào RAM.
-`max_digits` lấy từ train; target gồm chữ số + EOS + PAD, không dùng SOS.
-Sparse cross-entropy từ logits, sample weights bỏ đóng góp của padding và các vị trí không có chữ số.
-Decode argmax từng vị trí, loại PAD và dừng ở EOS; baseline cắt theo head độ dài.
+`max_digits` lấy từ train; target gồm chữ số + EOS + PAD. Decoder input bắt đầu bằng SOS rồi dịch target sang phải một bước.
+Sparse cross-entropy từ logits, sample weights bỏ đóng góp của padding.
+Khi inference, mô hình sinh token từng bước, không cho dự đoán PAD/SOS và dừng chuỗi tại EOS.
 
-Metrics chính là Exact Sequence Accuracy và CER (tổng edit distance / tổng ký tự thật).
+Metrics chính là Exact Sequence Accuracy và CER (tổng edit distance / tổng ký tự thật). Sau mỗi lần train, cả train, validation và test đều được dự đoán tự hồi quy để so sánh công bằng.
 Metrics số tính trên dự báo chuyển được thành số, báo riêng số dự báo không hợp lệ và số mẫu được tính; không tự thay chuỗi rỗng bằng 0.
 Metrics số không phản ánh đầy đủ lỗi ký tự hoặc leading zero.
 R²/NSE dùng cùng công thức cho target đơn và trả null nếu phương sai target bằng 0.
 
+Mỗi model lưu `metrics.json`, `predictions_train.csv`, `predictions_validation.csv`, `predictions_test.csv`, `history.json` và `loss.png`.
+Thư mục `results/task3/` có thêm `metrics_comparison.csv` và `metrics_by_split.png` để so sánh hai model trên ba tập.
+
 ## Cấu trúc và checkpoint
 
 ```text
-src/task2/models/           src/task3/models/
-├── rnn.py                 ├── fixed_heads.py
-├── gru.py                 ├── cnn_lstm.py
-├── lstm.py                └── cnn_lstm_attention.py
+src/task2/models/           src/task3/
+├── rnn.py                 ├── data.py
+├── gru.py                 └── model.py
+├── lstm.py
 ├── bilstm.py
 └── lstm_attention.py
 ```
 
-Các file `src/task2/models/*.py` và `src/task3/models/*.py` là file chạy trực tiếp.
-Có thể chạy từ thư mục `DL-group5/` bằng đường dẫn file, hoặc vào thư mục `models/` của task rồi chạy `python rnn.py` / `python cnn_lstm.py`.
+Các file `src/task2/models/*.py` và `src/task3/model.py` là file chạy trực tiếp.
+Có thể chạy từ thư mục `DL-group5/` bằng đường dẫn file, hoặc vào thư mục model của Task 2 rồi chạy `python rnn.py`.
 Mỗi file model chứa kiến trúc, `config` và luồng đọc dữ liệu → `compile()` → `fit()` → checkpoint → đánh giá test.
 Phần chạy đặt trong `if __name__ == "__main__"` để import model không tự bắt đầu train.
 `src/common/` chứa metrics và callbacks/history helpers dùng chung.
