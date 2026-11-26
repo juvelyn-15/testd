@@ -6,9 +6,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 from tensorflow.keras import Sequential
 from tensorflow.keras.layers import LSTM, Dense, Input, RepeatVector, TimeDistributed
 
-from src.task2.train import DEFAULT_CONFIG, train_model
+from src.task2.train import load_model_config, train_model
 
-config = {**DEFAULT_CONFIG, "model_name": "lstm"}
+config = load_model_config("lstm")
 
 
 def build_model(n_steps=36, n_features=21, hidden_size=64, n_pred=5):

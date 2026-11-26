@@ -14,9 +14,9 @@ from tensorflow.keras.layers import (
     TimeDistributed,
 )
 
-from src.task2.train import DEFAULT_CONFIG, train_model
+from src.task2.train import load_model_config, train_model
 
-config = {**DEFAULT_CONFIG, "model_name": "lstm_attention"}
+config = load_model_config("lstm_attention")
 
 
 def build_model(n_steps=36, n_features=21, hidden_size=64, n_pred=5):

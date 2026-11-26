@@ -25,18 +25,12 @@ from src.task2.evaluate import evaluate, summarize_results
 
 ROOT = Path(__file__).resolve().parents[2]
 WEATHER_REVISION = "65fe2e6b3cb225fc1ef9aa7120f2a70c08e6c572"
-DEFAULT_CONFIG = {
-    "input_length": 36,
-    "horizon": 5,
-    "hidden_size": 64,
-    "seed": 42,
-    "epochs": 100,
-    "batch_size": 64,
-    "learning_rate": 0.001,
-    "patience": 10,
-    "gradient_clip": 1.0,
-    "device": "/CPU:0",
-}
+
+
+def load_model_config(model_name):
+    path = ROOT / "configs/task2" / f"{model_name}.yaml"
+    config = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return {"model_name": model_name, **config}
 
 
 def download_weather(data_dir):
@@ -51,7 +45,8 @@ def download_weather(data_dir):
                 downloaded.replace(target)
 
 
-def train_model(build_model, config, weather=None, run_dir=None):
+def train_model(build_model, config, weather=None, run_dir=None, evaluation_split="test"):
+    config = {**load_model_config(config["model_name"]), **config}
     data_dir = ROOT / "data/task2"
     n_steps = config["input_length"]
     n_pred = config["horizon"]
@@ -71,9 +66,7 @@ def train_model(build_model, config, weather=None, run_dir=None):
     X_train, y_train = datasets["train"]
     X_val, y_val = datasets["validation"]
     print(run_id, flush=True)
-    metadata = {**config, "data_dir": str(data_dir), "target_stats": stats}
-    save_json(checkpoint.with_suffix(".json"), metadata)
-    save_json(output_dir / "config.json", metadata)
+    print(yaml.safe_dump(config, sort_keys=False), end="", flush=True)
     with tf.device(config["device"]):
         model = build_model(
             n_steps=n_steps,
@@ -81,15 +74,26 @@ def train_model(build_model, config, weather=None, run_dir=None):
             hidden_size=config["hidden_size"],
             n_pred=n_pred,
         )
+        parameter_count = model.count_params()
+        print(f"Parameters: {parameter_count:,}", flush=True)
+        metadata = {
+            **config,
+            "data_dir": str(data_dir),
+            "target_stats": stats,
+            "parameters": parameter_count,
+        }
+        save_json(checkpoint.with_suffix(".json"), metadata)
+        save_json(output_dir / "config.json", metadata)
         model.compile(
             optimizer=Adam(
                 learning_rate=config["learning_rate"],
                 global_clipnorm=config["gradient_clip"],
             ),
-            loss="mse",
+            loss=config["loss"],
             metrics=["mae"],
         )
-        model.summary()
+        if evaluation_split == "test":
+            model.summary()
         history = model.fit(
             X_train,
             y_train,
@@ -97,57 +101,77 @@ def train_model(build_model, config, weather=None, run_dir=None):
             epochs=config["epochs"],
             batch_size=batch_size,
             callbacks=training_callbacks(config, checkpoint),
-            shuffle=False,
+            shuffle=config["shuffle"],
             verbose=2,
         )
         model = load_model(checkpoint, compile=False)
         rows = history_rows(history)
         save_json(output_dir / "history.json", rows)
         plot_loss(rows, output_dir / "loss.png")
-        metrics = evaluate(model, datasets["test"], stats, output_dir, batch_size)
+        metrics = evaluate(
+            model, datasets[evaluation_split], stats, output_dir, batch_size,
+            split=evaluation_split,
+        )
     summarize_results(results_dir)
     return metrics
 
 
 def main():
-    from src.task2.models import gru, lstm, lstm_attention
-
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", type=Path, default=ROOT / "configs/task2_attention.yaml")
+    parser.add_argument("--config", type=Path, help="Optional overrides for all three models.")
     parser.add_argument("--runs-dir", type=Path, default=ROOT / "results/task2/runs")
     parser.add_argument("--device", choices=("/CPU:0", "/GPU:0"))
     parser.add_argument("--download-data", action="store_true")
     args = parser.parse_args()
-    config = {**DEFAULT_CONFIG, **yaml.safe_load(args.config.read_text())}
+    overrides = {}
+    if args.config:
+        overrides = yaml.safe_load(args.config.read_text(encoding="utf-8")) or {}
     if args.device:
-        config["device"] = args.device
-    if config["device"] == "/GPU:0" and not tf.config.list_physical_devices("GPU"):
-        parser.error("GPU unavailable. Enable a Kaggle GPU accelerator or choose /CPU:0.")
+        overrides["device"] = args.device
 
-    n_steps, n_pred, seed = config["input_length"], config["horizon"], config["seed"]
+    from src.task2.models import gru, lstm, lstm_attention
+
+    models = {"gru": gru, "lstm": lstm, "lstm_attention": lstm_attention}
+    configs = {
+        name: {**model.config, **overrides, "model_name": name}
+        for name, model in models.items()
+    }
+    if any(config["device"] == "/GPU:0" for config in configs.values()):
+        if not tf.config.list_physical_devices("GPU"):
+            parser.error("GPU unavailable. Enable a Kaggle GPU accelerator or choose /CPU:0.")
+
+    windows = {(config["input_length"], config["horizon"]) for config in configs.values()}
+    seeds = {config["seed"] for config in configs.values()}
+    same_window = len(windows) == 1
+    same_seed = len(seeds) == 1
+    n_steps, n_pred = next(iter(windows)) if same_window else (None, None)
+    seed = next(iter(seeds)) if same_seed else None
     data_dir = ROOT / "data/task2"
     if args.download_data:
         download_weather(data_dir)
-    weather = load_weather(data_dir, n_steps, n_pred)
+    weather = load_weather(data_dir, n_steps, n_pred) if same_window else None
 
     args.runs_dir.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_dir = Path(mkdtemp(prefix=f"L{n_steps}_seed{seed}_{timestamp}_", dir=args.runs_dir))
+    label = f"L{n_steps}_seed{seed}" if same_window and same_seed else "task2"
+    run_dir = Path(mkdtemp(prefix=f"{label}_{timestamp}_", dir=args.runs_dir))
     revision = subprocess.run(
         ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
     ).stdout.strip()
     save_json(run_dir / "run.json", {
         "git_commit": revision or None,
-        "config": config,
+        "configs": configs,
         "weather_download_revision": WEATHER_REVISION if args.download_data else None,
     })
     print(f"Run directory: {run_dir.resolve()}", flush=True)
 
     scores = {}
-    for name, model in (("gru", gru), ("lstm", lstm), ("lstm_attention", lstm_attention)):
-        scores[name] = train_model(
-            model.build_model, {**config, "model_name": name}, weather, run_dir
-        )
+    for name, model in models.items():
+        scores[name] = train_model(model.build_model, configs[name], weather, run_dir)
+
+    if not (same_window and same_seed):
+        print("See runs.csv for results from the different windows or seeds.", flush=True)
+        return
 
     rows = []
     for scope, lstm_scores in scores["lstm"].items():

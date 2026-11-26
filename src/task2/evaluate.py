@@ -16,7 +16,7 @@ from src.common.training import save_json
 from src.task2.data import load_weather
 
 
-def evaluate(model, dataset, stats, output_dir, batch_size=64):
+def evaluate(model, dataset, stats, output_dir, batch_size=64, split="test"):
     X_test, y_test = dataset
     y_test = y_test * stats["std"] + stats["mean"]
     y_pred = (
@@ -45,7 +45,7 @@ def evaluate(model, dataset, stats, output_dir, batch_size=64):
         ax.plot(y_pred[:200, step, 0], label="Forecast")
         ax.set(ylabel=f"Step {step + 1} (°C)")
     axes[0].legend()
-    axes[-1].set_xlabel("Test window")
+    axes[-1].set_xlabel(f"{split.capitalize()} window")
     fig.tight_layout()
     fig.savefig(output_dir / "forecast.png")
     plt.close(fig)

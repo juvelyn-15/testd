@@ -38,13 +38,15 @@ Dữ liệu gốc không bị sửa; mọi xử lý chỉ thực hiện trong b�
 
 ## Task 2
 
-Để chạy GRU, LSTM và LSTM + attention cùng độ dài cửa sổ, seed và thiết lập huấn luyện:
+Mỗi mô hình có file cấu hình riêng trong `configs/task2/`: [GRU](configs/task2/gru.yaml), [LSTM](configs/task2/lstm.yaml) và [LSTM + attention](configs/task2/lstm_attention.yaml). Lệnh sau đọc cả ba file và chạy lần lượt từng mô hình.
 
 ```bash
 python -m src.task2.train --download-data
 ```
 
-Lệnh đọc `configs/task2_attention.yaml` mặc định. Dùng `--config` để đổi cấu hình và `--runs-dir` để đổi thư mục gốc chứa các lượt chạy. Với cấu hình mặc định, bảng `attention_L36_seed42.csv` nằm trong thư mục `results/` của lượt chạy, bên dưới `results/task2/runs/`. Bảng ghi R², NSE, MAE và RMSE trên test cho `overall` và `step_1` đến `step_5`. Mỗi cột `delta_*` bằng metric của LSTM + attention trừ metric của LSTM. Delta âm có lợi với MAE và RMSE, delta dương có lợi với R² và NSE.
+Dùng `--runs-dir` để đổi thư mục gốc chứa các lượt chạy. Khi cả ba mô hình cùng `input_length`, `horizon` và `seed`, script xuất bảng so sánh theo từng bước, mặc định là `results/attention_L36_seed42.csv` trong thư mục lượt chạy. Mỗi cột `delta_*` bằng metric của LSTM + attention trừ metric của LSTM. Giữ các siêu tham số train giống nhau giữa hai LSTM khi đo riêng tác động của attention. Với cấu hình khác cửa sổ hoặc seed, xem số liệu từng mô hình trong `results/runs.csv`.
+
+Khi train, log in cấu hình và tổng số tham số của từng model. `run.json` lưu cấu hình theo tên mô hình. `config.json` của từng model lưu thêm số tham số.
 
 Thiết kế thí nghiệm và kết quả nằm trong [báo cáo Task 2](report/task2_attention.md).
 
@@ -58,7 +60,7 @@ python src/task2/models/bilstm.py
 python src/task2/models/lstm_attention.py
 ```
 
-Mỗi file chạy một model, một độ dài input và một seed. Đặt các giá trị cần đổi trong `config` ở đầu file, sau `**DEFAULT_CONFIG` nếu có.
+Mỗi file chạy một model, một độ dài input và một seed. GRU, LSTM và LSTM + attention đọc file YAML tương ứng. RNN và BiLSTM đọc `config` ở đầu file Python.
 Ví dụ `src/task2/models/rnn.py` mặc định `input_length=36`, `horizon=5`, `seed=42`, `epochs=100`.
 Sau train, file tự nạp best checkpoint, đánh giá test và lưu kết quả.
 
@@ -75,7 +77,7 @@ Không fit lại scaler; mean/std nhiệt độ và thứ tự features lấy t�
 Cả dự báo và target đổi về °C trước khi tính metrics riêng từng bước và gộp toàn bộ.
 
 Train bằng MSE, Adam 0.001, global clip norm 1.0, batch 64, tối đa 100 epochs, early stopping patience 10 theo validation loss.
-Dùng `model.fit(validation_data=..., shuffle=False)`.
+Các tập được xếp theo thời gian train → validation → test. Trong `model.fit`, dữ liệu train cập nhật trọng số. Sau mỗi epoch, Keras tính `val_loss` trên validation để chọn checkpoint và quyết định lúc dừng sớm. Script dùng checkpoint tốt nhất để tính bốn metric trên test.
 Mỗi run lưu config, seed, history, best `.keras`, metadata `.json`, metrics CSV/JSON, dự báo và biểu đồ.
 `runs.csv` và `summary.csv` tổng hợp các model đã hoàn tất trong cùng thư mục `results`. Khi có nhiều seed cho cùng model và cửa sổ, bảng summary dùng độ lệch chuẩn mẫu (`ddof=1`).
 Ma trận 45 runs dùng `input_length` 36/72/144 và `seed` 42/123/2026 cho cả năm model. Dùng lệnh so sánh cho GRU, LSTM và LSTM + attention, rồi chạy riêng RNN và BiLSTM.
@@ -87,7 +89,7 @@ Các lệnh chạy riêng từng model dùng lại thư mục cũ khi trùng inp
 2. Tạo Kaggle Secret `GITHUB_TOKEN` và cấp quyền cho notebook. Token cần đọc được repo riêng tư `trantuan1701/DL-group5`. Dùng quyền **Contents: read** nếu GitHub cho chọn repo này khi tạo fine-grained token. Tài khoản được mời làm cộng tác viên có thể cần token classic với scope `repo`. [Kaggle Secrets](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md), [GitHub personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
 3. Chạy cell với `BRANCH = "main"`. Notebook clone nhánh đó vào thư mục tạm, cài `requirements.txt` và gọi `python -m src.task2.train`. Script tải bộ Weather theo revision cố định và train trên GPU.
 
-Mỗi lượt ghi vào `/kaggle/working/task2-runs/member-b/<lượt-chạy>/`. Tên lượt gồm độ dài cửa sổ, seed, giờ UTC và hậu tố ngẫu nhiên. Đổi `member-b` trong notebook nếu dùng cho người khác và giữ nguyên cây thư mục khi gom kết quả.
+Mỗi lượt ghi vào `/kaggle/working/task2-runs/member-b/<lượt-chạy>/`. Tên lượt dùng giờ UTC và hậu tố ngẫu nhiên, kèm độ dài cửa sổ và seed khi cả ba cấu hình dùng cùng giá trị. Đổi `member-b` trong notebook nếu dùng cho người khác và giữ nguyên cây thư mục khi gom kết quả.
 
 ```text
 <lượt-chạy>/
