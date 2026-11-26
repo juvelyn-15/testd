@@ -27,6 +27,7 @@ MODELS = (gru, lstm, lstm_attention)
 WINDOWS = (36, 72, 144)
 HORIZON = 5
 MODES = ("direct", "residual")
+CONFIG_COLUMNS = ["model", "mode", "input_length"]
 
 
 def aligned_weather(window):
@@ -47,13 +48,23 @@ def residual_builder(build_model, target_column):
     return build
 
 
-def train_candidates(run_dir, mode, seed, target_column):
+def train_candidates(run_dir, mode, seed, target_column, selection=None):
     mode_dir = run_dir / mode
     mode_dir.mkdir()
     rows = []
+    matching = set()
+    if selection is not None:
+        matching = set(selection.itertuples(index=False, name=None))
+        matching.update((model.config["model_name"], "direct", min(WINDOWS)) for model in MODELS)
     for window in WINDOWS:
+        models = [
+            model for model in MODELS
+            if selection is None or (model.config["model_name"], mode, window) in matching
+        ]
+        if not models:
+            continue
         weather = aligned_weather(window)
-        for model in MODELS:
+        for model in models:
             config = {
                 **model.config,
                 "input_length": window,
@@ -107,13 +118,17 @@ def persistence_metrics(dataset, stats, target_column):
     return metrics
 
 
-def evaluate_finalists(run_dir, seed, target_column):
-    validation = pd.concat([
-        pd.read_csv(run_dir / mode / "validation.csv") for mode in MODES
-    ], ignore_index=True)
+def evaluate_finalists(run_dir, seed, target_column, selection=None):
+    validation = pd.concat(
+        [pd.read_csv(path) for path in run_dir.glob("*/validation.csv")], ignore_index=True
+    )
     validation.to_csv(run_dir / "validation.csv", index=False)
     overall = validation[validation.scope == "overall"]
-    winners = overall.sort_values(["rmse", "input_length", "mode"]).drop_duplicates("model")
+    if selection is None:
+        winners = overall.sort_values(["rmse", "input_length", "mode"]).drop_duplicates("model")
+    else:
+        # Keep the choices made in the screening run fixed for the new seed.
+        winners = overall.merge(selection, on=CONFIG_COLUMNS)
     winners.to_csv(run_dir / "winners.csv", index=False)
     controls = overall[(overall["mode"] == "direct") & (overall.input_length == min(WINDOWS))]
     finalists = pd.concat([controls, winners]).drop_duplicates("checkpoint")
@@ -153,6 +168,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runs-dir", type=Path, default=ROOT / "results/task2/benchmarks")
     parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--confirm", type=Path, help="Repeat the choices in a previous winners.csv.")
     parser.add_argument("--worker", choices=MODES, help=argparse.SUPPRESS)
     args = parser.parse_args()
 
@@ -166,8 +182,9 @@ def main():
         download_weather(DATA_DIR)
     scaler = json.loads((DATA_DIR / "scaler_params.json").read_text())
     target_column = scaler["feature_names"].index("T (degC)")
+    selection = pd.read_csv(args.confirm)[CONFIG_COLUMNS] if args.confirm else None
     if args.worker:
-        train_candidates(args.runs_dir, args.worker, args.seed, target_column)
+        train_candidates(args.runs_dir, args.worker, args.seed, target_column, selection)
         return
 
     args.runs_dir.mkdir(parents=True, exist_ok=True)
@@ -182,6 +199,7 @@ def main():
         "modes": MODES,
         "data_revision": WEATHER_REVISION,
         "gpu_count": len(gpus),
+        "confirmed_configs": selection.to_dict("records") if selection is not None else None,
     })
     print(f"Benchmark directory: {run_dir}", flush=True)
 
@@ -192,16 +210,19 @@ def main():
         workers = []
         for index, mode in enumerate(MODES):
             device = devices[index % len(devices)]
+            command = [sys.executable, "-u", "-m", "src.task2.benchmark", "--worker", mode,
+                       "--runs-dir", str(run_dir), "--seed", str(args.seed)]
+            if args.confirm:
+                command += ["--confirm", str(args.confirm.resolve())]
             workers.append(executor.submit(
                 subprocess.run,
-                [sys.executable, "-u", "-m", "src.task2.benchmark", "--worker", mode,
-                 "--runs-dir", str(run_dir), "--seed", str(args.seed)],
+                command,
                 env={**os.environ, "CUDA_VISIBLE_DEVICES": device},
                 check=True,
             ))
         for worker in workers:
             worker.result()
-    evaluate_finalists(run_dir, args.seed, target_column)
+    evaluate_finalists(run_dir, args.seed, target_column, selection)
 
 
 if __name__ == "__main__":

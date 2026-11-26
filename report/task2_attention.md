@@ -77,3 +77,5 @@ python -m src.task2.benchmark --runs-dir /kaggle/working/task2-benchmarks/member
 ```
 
 `validation.csv` ghi bốn metric gộp và từng bước cho mọi cấu hình. `winners.csv` ghi cấu hình có RMSE validation thấp nhất của mỗi mô hình. `test_and_persistence.csv` đối chiếu các cấu hình đó, ba đối chứng dự báo trực tiếp với cửa sổ 36 và persistence.
+
+Để kiểm tra độ ổn định theo seed, truyền `--confirm đường_dẫn/winners.csv` và `--seed` mới. Lượt này chạy lại các cấu hình đã chọn và các đối chứng L36. Các lựa chọn từ lượt sàng lọc giữ nguyên khi đánh giá seed bổ sung.
