@@ -1,0 +1,173 @@
+"""Train and compare the Task 2 GRU, LSTM and LSTM with attention."""
+
+import argparse
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
+from urllib.request import urlretrieve
+
+import pandas as pd
+import tensorflow as tf
+import yaml
+from tensorflow.keras.models import load_model
+from tensorflow.keras.optimizers import Adam
+
+from src.common.training import (
+    history_rows,
+    plot_loss,
+    save_json,
+    set_seed,
+    training_callbacks,
+)
+from src.task2.data import load_weather
+from src.task2.evaluate import evaluate, summarize_results
+
+ROOT = Path(__file__).resolve().parents[2]
+WEATHER_REVISION = "65fe2e6b3cb225fc1ef9aa7120f2a70c08e6c572"
+DEFAULT_CONFIG = {
+    "input_length": 36,
+    "horizon": 5,
+    "hidden_size": 64,
+    "seed": 42,
+    "epochs": 100,
+    "batch_size": 64,
+    "learning_rate": 0.001,
+    "patience": 10,
+    "gradient_clip": 1.0,
+    "device": "/CPU:0",
+}
+
+
+def download_weather(data_dir):
+    url = f"https://huggingface.co/datasets/ts-arena/weather/resolve/{WEATHER_REVISION}"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=data_dir) as temp_dir:
+        for filename in ("train.parquet", "val.parquet", "test.parquet", "scaler_params.json"):
+            target = data_dir / filename
+            if not target.exists():
+                downloaded = Path(temp_dir) / filename
+                urlretrieve(f"{url}/{filename}", downloaded)
+                downloaded.replace(target)
+
+
+def train_model(build_model, config, weather=None, run_dir=None):
+    data_dir = ROOT / "data/task2"
+    n_steps = config["input_length"]
+    n_pred = config["horizon"]
+    seed = config["seed"]
+    batch_size = config["batch_size"]
+    run_id = f"{config['model_name']}_L{n_steps}_seed{seed}"
+    results_dir = run_dir / "results" if run_dir else ROOT / "results/task2"
+    checkpoints_dir = run_dir / "checkpoints" if run_dir else ROOT / "checkpoints/task2"
+    output_dir = results_dir / run_id
+    checkpoint = checkpoints_dir / f"{run_id}.keras"
+
+    tf.keras.backend.clear_session()
+    set_seed(seed)
+    if weather is None:
+        weather = load_weather(data_dir, n_steps, n_pred)
+    datasets, stats = weather
+    X_train, y_train = datasets["train"]
+    X_val, y_val = datasets["validation"]
+    print(run_id, flush=True)
+    metadata = {**config, "data_dir": str(data_dir), "target_stats": stats}
+    save_json(checkpoint.with_suffix(".json"), metadata)
+    save_json(output_dir / "config.json", metadata)
+    with tf.device(config["device"]):
+        model = build_model(
+            n_steps=n_steps,
+            n_features=X_train.shape[-1],
+            hidden_size=config["hidden_size"],
+            n_pred=n_pred,
+        )
+        model.compile(
+            optimizer=Adam(
+                learning_rate=config["learning_rate"],
+                global_clipnorm=config["gradient_clip"],
+            ),
+            loss="mse",
+            metrics=["mae"],
+        )
+        model.summary()
+        history = model.fit(
+            X_train,
+            y_train,
+            validation_data=(X_val, y_val),
+            epochs=config["epochs"],
+            batch_size=batch_size,
+            callbacks=training_callbacks(config, checkpoint),
+            shuffle=False,
+            verbose=2,
+        )
+        model = load_model(checkpoint, compile=False)
+        rows = history_rows(history)
+        save_json(output_dir / "history.json", rows)
+        plot_loss(rows, output_dir / "loss.png")
+        metrics = evaluate(model, datasets["test"], stats, output_dir, batch_size)
+    summarize_results(results_dir)
+    return metrics
+
+
+def main():
+    from src.task2.models import gru, lstm, lstm_attention
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--config", type=Path, default=ROOT / "configs/task2_attention.yaml")
+    parser.add_argument("--runs-dir", type=Path, default=ROOT / "results/task2/runs")
+    parser.add_argument("--device", choices=("/CPU:0", "/GPU:0"))
+    parser.add_argument("--download-data", action="store_true")
+    args = parser.parse_args()
+    config = {**DEFAULT_CONFIG, **yaml.safe_load(args.config.read_text())}
+    if args.device:
+        config["device"] = args.device
+    if config["device"] == "/GPU:0" and not tf.config.list_physical_devices("GPU"):
+        parser.error("GPU unavailable. Enable a Kaggle GPU accelerator or choose /CPU:0.")
+
+    n_steps, n_pred, seed = config["input_length"], config["horizon"], config["seed"]
+    data_dir = ROOT / "data/task2"
+    if args.download_data:
+        download_weather(data_dir)
+    weather = load_weather(data_dir, n_steps, n_pred)
+
+    args.runs_dir.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    run_dir = Path(mkdtemp(prefix=f"L{n_steps}_seed{seed}_{timestamp}_", dir=args.runs_dir))
+    revision = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True
+    ).stdout.strip()
+    save_json(run_dir / "run.json", {
+        "git_commit": revision or None,
+        "config": config,
+        "weather_download_revision": WEATHER_REVISION if args.download_data else None,
+    })
+    print(f"Run directory: {run_dir.resolve()}", flush=True)
+
+    scores = {}
+    for name, model in (("gru", gru), ("lstm", lstm), ("lstm_attention", lstm_attention)):
+        scores[name] = train_model(
+            model.build_model, {**config, "model_name": name}, weather, run_dir
+        )
+
+    rows = []
+    for scope, lstm_scores in scores["lstm"].items():
+        row = {"input_length": n_steps, "seed": seed, "scope": scope}
+        for metric, lstm_score in lstm_scores.items():
+            attention_score = scores["lstm_attention"][scope][metric]
+            row[f"gru_{metric}"] = scores["gru"][scope][metric]
+            row[f"lstm_{metric}"] = lstm_score
+            row[f"lstm_attention_{metric}"] = attention_score
+            row[f"delta_{metric}"] = (
+                attention_score - lstm_score
+                if attention_score is not None and lstm_score is not None
+                else None
+            )
+        rows.append(row)
+
+    path = run_dir / "results" / f"attention_L{n_steps}_seed{seed}.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    print(f"Comparison saved to {path}", flush=True)
+
+
+if __name__ == "__main__":
+    main()

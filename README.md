@@ -29,13 +29,26 @@ data/
     └── test/                  # 13.068 PNG và digitStruct.mat
 ```
 
-Weather từ [ts-arena/weather](https://huggingface.co/datasets/ts-arena/weather).
+Lệnh Task 2 với `--download-data` tải bốn tệp Weather vào `data/task2/`. [ts-arena/weather](https://huggingface.co/datasets/ts-arena/weather)
+
 SVHN là Full Numbers tương ứng [Kaggle](https://www.kaggle.com/datasets/stanfordu/street-view-house-numbers), tải từ [Stanford gốc](https://ufldl.stanford.edu/housenumbers/) vì endpoint tải Kaggle trả HTTP 404. Tải `train.tar.gz` và `test.tar.gz`, giải nén chúng rồi đặt hai thư mục `train/` và `test/` vào `data/task3/`; mỗi thư mục phải có ảnh PNG và `digitStruct.mat`.
 Không dùng extra hoặc ảnh single-digit `*_32x32.mat`.
 Dữ liệu gốc không bị sửa; mọi xử lý chỉ thực hiện trong bộ nhớ khi chạy model.
 `data/` chỉ chứa dữ liệu và annotation, không có download script hoặc archive đã giải nén.
 
 ## Task 2
+
+Để chạy GRU, LSTM và LSTM + attention cùng độ dài cửa sổ, seed và thiết lập huấn luyện:
+
+```bash
+python -m src.task2.train --download-data
+```
+
+Lệnh đọc `configs/task2_attention.yaml` mặc định. Dùng `--config` để đổi cấu hình và `--runs-dir` để đổi thư mục gốc chứa các lượt chạy. Với cấu hình mặc định, bảng `attention_L36_seed42.csv` nằm trong thư mục `results/` của lượt chạy, bên dưới `results/task2/runs/`. Bảng ghi R², NSE, MAE và RMSE trên test cho `overall` và `step_1` đến `step_5`. Mỗi cột `delta_*` bằng metric của LSTM + attention trừ metric của LSTM. Delta âm có lợi với MAE và RMSE, delta dương có lợi với R² và NSE.
+
+Thiết kế thí nghiệm và kết quả nằm trong [báo cáo Task 2](report/task2_attention.md).
+
+Cũng có thể chạy riêng từng mô hình:
 
 ```bash
 python src/task2/models/rnn.py
@@ -45,9 +58,8 @@ python src/task2/models/bilstm.py
 python src/task2/models/lstm_attention.py
 ```
 
-Mỗi file chạy một model, một độ dài input và một seed; sửa `config` ở đầu file trước khi chạy.
+Mỗi file chạy một model, một độ dài input và một seed. Đặt các giá trị cần đổi trong `config` ở đầu file, sau `**DEFAULT_CONFIG` nếu có.
 Ví dụ `src/task2/models/rnn.py` mặc định `input_length=36`, `horizon=5`, `seed=42`, `epochs=100`.
-Không cần tham số CLI hoặc file cấu hình JSON.
 Sau train, file tự nạp best checkpoint, đánh giá test và lưu kết quả.
 
 Năm model dùng luồng Encoder → RepeatVector(5) → Decoder → TimeDistributed(Dense(1)) như template.
@@ -65,9 +77,26 @@ Cả dự báo và target đổi về °C trước khi tính metrics riêng từ
 Train bằng MSE, Adam 0.001, global clip norm 1.0, batch 64, tối đa 100 epochs, early stopping patience 10 theo validation loss.
 Dùng `model.fit(validation_data=..., shuffle=False)`.
 Mỗi run lưu config, seed, history, best `.keras`, metadata `.json`, metrics CSV/JSON, dự báo và biểu đồ.
-`runs.csv` và `summary.csv` tự cập nhật từ các run đã hoàn tất trong `results/task2/`, mean/std theo seed với std mẫu (`ddof=1`).
-Để đủ 45 runs, chạy từng model với `input_length` 36/72/144 và `seed` 42/123/2026 bằng cách sửa `config` ở đầu file.
-Chạy lại cùng model, input length và seed sẽ ghi đè kết quả của run đó.
+`runs.csv` và `summary.csv` tổng hợp các model đã hoàn tất trong cùng thư mục `results`. Khi có nhiều seed cho cùng model và cửa sổ, bảng summary dùng độ lệch chuẩn mẫu (`ddof=1`).
+Ma trận 45 runs dùng `input_length` 36/72/144 và `seed` 42/123/2026 cho cả năm model. Dùng lệnh so sánh cho GRU, LSTM và LSTM + attention, rồi chạy riêng RNN và BiLSTM.
+Các lệnh chạy riêng từng model dùng lại thư mục cũ khi trùng input length và seed. Lệnh so sánh tạo một thư mục mới cho mỗi lần chạy.
+
+### Chạy phần B trên Kaggle
+
+1. Import [task2_kaggle.ipynb](notebooks/task2_kaggle.ipynb), bật **Internet** và chọn **Accelerator → GPU**. [Hướng dẫn Kaggle Notebooks](https://www.kaggle.com/docs/notebooks)
+2. Tạo Kaggle Secret `GITHUB_TOKEN` và cấp quyền cho notebook. Token cần đọc được repo riêng tư `trantuan1701/DL-group5`. Dùng quyền **Contents: read** nếu GitHub cho chọn repo này khi tạo fine-grained token. Tài khoản được mời làm cộng tác viên có thể cần token classic với scope `repo`. [Kaggle Secrets](https://github.com/Kaggle/kaggle-cli/blob/main/docs/kernels.md), [GitHub personal access tokens](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens)
+3. Chạy cell với `BRANCH = "main"`. Notebook clone nhánh đó vào thư mục tạm, cài `requirements.txt` và gọi `python -m src.task2.train`. Script tải bộ Weather theo revision cố định và train trên GPU.
+
+Mỗi lượt ghi vào `/kaggle/working/task2-runs/member-b/<lượt-chạy>/`. Tên lượt gồm độ dài cửa sổ, seed, giờ UTC và hậu tố ngẫu nhiên. Đổi `member-b` trong notebook nếu dùng cho người khác và giữ nguyên cây thư mục khi gom kết quả.
+
+```text
+<lượt-chạy>/
+├── run.json        # commit Git, cấu hình, revision tải dữ liệu
+├── checkpoints/    # best .keras theo validation loss và metadata .json
+└── results/        # metrics, history, biểu đồ, dự báo và bảng so sánh
+```
+
+Script in đường dẫn lượt chạy và lưu checkpoint tốt nhất ngay trong lúc huấn luyện. Dùng **Save Version → Save & Run All** để lưu output của lượt chạy Kaggle. Khi đánh giá lại checkpoint từ output, truyền `--data-dir` vào `python -m src.task2.evaluate` với thư mục Weather của phiên hiện tại. [Lưu output trên Kaggle](https://www.kaggle.com/docs/notebooks)
 
 ## Task 3
 
@@ -112,7 +141,7 @@ src/task2/models/           src/task3/
 
 Các file `src/task2/models/*.py` và `src/task3/model.py` là file chạy trực tiếp.
 Có thể chạy từ thư mục `DL-group5/` bằng đường dẫn file, hoặc vào thư mục model của Task 2 rồi chạy `python rnn.py`.
-Mỗi file model chứa kiến trúc, `config` và luồng đọc dữ liệu → `compile()` → `fit()` → checkpoint → đánh giá test.
+Mỗi file model Task 2 chứa kiến trúc và `config`. GRU, LSTM và LSTM + attention dùng chung luồng huấn luyện trong `src/task2/train.py`.
 Phần chạy đặt trong `if __name__ == "__main__"` để import model không tự bắt đầu train.
 `src/common/` chứa metrics và callbacks/history helpers dùng chung.
 `notebooks/` dành cho EDA; `results/` chứa kết quả sinh khi chạy; `tests/` kiểm tra data, metrics, train và lưu/nạp cả 8 model.
