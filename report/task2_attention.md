@@ -62,15 +62,13 @@ Trong ba mô hình học sâu, GRU có RMSE gộp thấp nhất. So với LSTM, 
 
 Baseline persistence dùng giá trị nhiệt độ cuối cùng trong input cho cả 5 bước. Trên cùng 10.500 cửa sổ test, baseline đạt MAE 0,2958°C, RMSE 0,4678°C và R²/NSE 0,9912. RMSE ở các bước 1 đến 5 lần lượt là 0,1848, 0,3265, 0,4465, 0,5582 và 0,6650°C. GRU có RMSE thấp hơn persistence ở bước 5. Trên validation, RMSE gộp của persistence là 0,6367°C và của GRU tại checkpoint đã chọn là 0,4144°C.
 
-## Bước tiếp theo
+## Quy ước mốc dự báo
 
 Thống nhất với phần Task 1 về dataset, cột đích và quy ước mốc dự báo. Code hiện lấy `t` là mốc cuối đã quan sát và dự báo `t+1` đến `t+5`.
 
-Thử GRU dự báo độ thay đổi $\Delta_k = y_{t+k} - y_t$, rồi cộng lại $y_t$ để ra nhiệt độ. Giữ cửa sổ 36, seed 42 và các thông số train hiện tại để đo ảnh hưởng của cách đặt target. So sánh RMSE trên validation với GRU hiện tại và persistence trước khi chọn cấu hình. Nếu có cải thiện, kiểm tra lại ở seed 123 và 2026. Với phần ablation attention, chạy LSTM và LSTM + attention theo từng cặp seed.
-
 ## Benchmark dự báo trực tiếp và dự báo độ thay đổi
 
-Benchmark thử GRU, LSTM và LSTM + attention với hai cách dự báo và ba cửa sổ 36, 72, 144. Biến thể dự báo độ thay đổi cộng nhiệt độ cuối input vào đầu ra encoder–decoder. Cả hai cách dùng cùng số tham số. Các cửa sổ được căn để nhãn tương ứng cùng mốc thời gian trong từng split.
+Benchmark thử GRU, LSTM và LSTM + attention với hai cách dự báo và ba cửa sổ 36, 72, 144. Biến thể dự báo độ thay đổi học $\Delta_k = y_{t+k} - y_t$ bằng cách cộng nhiệt độ cuối input vào đầu ra encoder–decoder trước khi tính MSE. Cả hai cách dùng cùng số tham số cho mỗi mô hình. Các cửa sổ được căn để nhãn tương ứng cùng mốc thời gian trong từng split.
 
 ```bash
 python -m src.task2.benchmark --runs-dir /kaggle/working/task2-benchmarks/member-b
@@ -79,3 +77,52 @@ python -m src.task2.benchmark --runs-dir /kaggle/working/task2-benchmarks/member
 `validation.csv` ghi bốn metric gộp và từng bước cho mọi cấu hình. `winners.csv` ghi cấu hình có RMSE validation thấp nhất của mỗi mô hình. `test_and_persistence.csv` đối chiếu các cấu hình đó, ba đối chứng dự báo trực tiếp với cửa sổ 36 và persistence.
 
 Để kiểm tra độ ổn định theo seed, truyền `--confirm đường_dẫn/winners.csv` và `--seed` mới. Lượt này chạy lại các cấu hình đã chọn và các đối chứng L36. Các lựa chọn từ lượt sàng lọc giữ nguyên khi đánh giá seed bổ sung.
+
+### Kết quả sàng lọc ở seed 42
+
+Lượt sàng lọc gồm 18 cấu hình trên hai GPU T4, commit `c3fb8f7`. Mọi cấu hình dùng 36.739 cửa sổ train, 5.121 cửa sổ validation và 10.392 cửa sổ test sau khi căn theo cửa sổ dài nhất. [Kaggle phiên bản 6](https://www.kaggle.com/code/ltl1603/dl-group5-task2-member-b?scriptVersionId=374442216)
+
+RMSE gộp trên validation, tính theo °C.
+
+| Cửa sổ | Cách dự báo | GRU | LSTM | LSTM + attention |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 36 | Trực tiếp | 0.4200 | 0.4151 | 0.4622 |
+| 36 | Độ thay đổi | 0.4036 | 0.3922 | 0.3950 |
+| 72 | Trực tiếp | 0.4221 | 0.4197 | 0.4345 |
+| 72 | Độ thay đổi | 0.3996 | 0.3888 | 0.3972 |
+| 144 | Trực tiếp | 0.4208 | 0.4042 | 0.4355 |
+| 144 | Độ thay đổi | 0.3979 | 0.3941 | 0.3914 |
+
+Dự báo độ thay đổi giảm RMSE validation ở cả chín cặp so với dự báo trực tiếp tại cùng cửa sổ.
+
+Các cấu hình dưới đây được chọn theo validation. Cột đối chứng dùng dự báo trực tiếp và cửa sổ 36. Các metric test được tính lại từ dự báo đã lưu.
+
+| Mô hình | Cửa sổ đã chọn | Test RMSE đối chứng (°C) | Test RMSE đã chọn (°C) | Mức giảm | Test MAE đã chọn (°C) | Test R²/NSE đã chọn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GRU | 144 | 0.4765 | 0.4644 | 2.5% | 0.3335 | 0.9913 |
+| LSTM | 72 | 0.4712 | 0.3966 | 15.8% | 0.2713 | 0.9937 |
+| LSTM + attention | 144 | 0.6073 | 0.4032 | 33.6% | 0.2755 | 0.9935 |
+
+Persistence đạt RMSE test 0,4646°C. Ở seed 42, LSTM cửa sổ 72 đứng đầu, sau đó là LSTM + attention cửa sổ 144. GRU cửa sổ 144 có RMSE gần bằng persistence.
+
+### Kiểm tra với ba seed
+
+Sau lượt sàng lọc seed 42, hai lượt seed 123 và 2026 chạy lại ba cấu hình đã chọn và ba đối chứng dự báo trực tiếp L36. Tổng cộng có 30 lần huấn luyện trên Kaggle GPU T4. Mỗi cấu hình trong bảng dưới có ba lần chạy trên cùng split, thay đổi seed khởi tạo. SD là độ lệch chuẩn mẫu theo seed. [Kaggle phiên bản 7, commit `b3ee416`](https://www.kaggle.com/code/ltl1603/dl-group5-task2-member-b?scriptVersionId=374454130)
+
+| Mô hình | Cửa sổ của biến thể dự báo độ thay đổi | RMSE đối chứng (°C) | RMSE biến thể đã chọn (°C) | Mức giảm RMSE trung bình | MAE biến thể đã chọn (°C) | R²/NSE của biến thể đã chọn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GRU | 144 | 0,4946 ± 0,0171 | 0,4500 ± 0,0241 | 9,0% | 0,3220 ± 0,0216 | 0,9919 ± 0,0009 |
+| LSTM | 72 | 0,5804 ± 0,1003 | 0,4143 ± 0,0384 | 28,6% | 0,2845 ± 0,0302 | 0,9931 ± 0,0013 |
+| LSTM + attention | 144 | 0,5807 ± 0,0247 | 0,4034 ± 0,0076 | 30,5% | 0,2733 ± 0,0045 | 0,9935 ± 0,0002 |
+
+Các ô kết quả dùng mean ± SD. Mức giảm tính từ hai RMSE trung bình. Chênh lệch RMSE test giữa biến thể đã chọn và đối chứng âm ở cả ba seed cho từng mô hình. So sánh này đo tác động kết hợp của dự báo độ thay đổi và cửa sổ dài hơn. Bảng validation seed 42 ở trên cho thấy chênh lệch giữa hai cách dự báo khi giữ nguyên cửa sổ.
+
+| Bước | Persistence | GRU L144 | LSTM L72 | LSTM + attention L144 |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 0,1836 | 0,1858 | **0,1633** | 0,1711 |
+| 2 | 0,3244 | 0,3092 | 0,2827 | **0,2800** |
+| 3 | 0,4437 | 0,4313 | 0,3926 | **0,3802** |
+| 4 | 0,5545 | 0,5406 | 0,4970 | **0,4795** |
+| 5 | 0,6604 | 0,6357 | 0,5918 | **0,5758** |
+
+Bảng trên ghi RMSE test trung bình theo seed, tính bằng °C. Persistence là đối chứng xác định với RMSE gộp 0,4646°C trên cùng 10.392 cửa sổ test. LSTM + attention L144 có RMSE gộp trung bình thấp nhất và SD nhỏ nhất trong ba cấu hình được chọn. LSTM L72 có RMSE thấp nhất ở bước 1.
