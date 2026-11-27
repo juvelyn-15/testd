@@ -135,6 +135,7 @@ Mỗi họ giữ cửa sổ đã chọn ở benchmark trước. GRU và LSTM + a
 - `causal_conv` thêm tích chập nhân 5 với 32 kênh trước encoder và ghép đặc trưng mới với input gốc. [Keras Conv1D](https://keras.io/api/layers/convolution_layers/convolution1d/)
 - `step_delta` dự báo độ thay đổi giữa từng cặp mốc liên tiếp, rồi cộng dồn để ra 5 giá trị nhiệt độ.
 - `multihead` thay attention một đầu bằng cross-attention 4 đầu cho họ LSTM + attention. [Keras MultiHeadAttention](https://keras.io/api/layers/attention_layers/multi_head_attention/)
+- `recent_context` đưa sáu độ lệch nhiệt độ gần nhất so với mốc cuối vào tầng dự báo để thử một đường truyền trực tiếp cho tín hiệu ngắn hạn.
 
 ```bash
 python -m src.task2.architecture_benchmark --runs-dir /kaggle/working/task2-architectures/member-b

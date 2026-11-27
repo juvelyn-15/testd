@@ -37,6 +37,11 @@ def architecture_builder(family, build_baseline, variant, target_column):
                 else:
                     context = layers.Attention()([decoded, encoded])
                 decoded = layers.Concatenate()([decoded, context])
+            if variant == "recent_context":
+                recent = inputs[:, -7:-1, target_column:target_column + 1]
+                offsets = layers.Flatten()(recent - latest)
+                local_context = layers.RepeatVector(n_pred)(offsets)
+                decoded = layers.Concatenate()([decoded, local_context])
             changes = layers.TimeDistributed(layers.Dense(1))(decoded)
 
         outputs = layers.Add()([latest, changes])

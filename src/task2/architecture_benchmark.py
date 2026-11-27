@@ -25,7 +25,7 @@ MODELS = {
 }
 TRIALS = [
     (family, variant)
-    for variant in ("state_init", "causal_conv", "step_delta")
+    for variant in ("state_init", "causal_conv", "step_delta", "recent_context")
     for family in MODELS
 ] + [("lstm_attention", "multihead")]
 
