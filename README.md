@@ -104,14 +104,19 @@ Script in đường dẫn lượt chạy và lưu checkpoint tốt nhất ngay t
 
 ```bash
 python -m src.task3.train --data-dir data/task3 --device /GPU:0 \
-  --models cnn_lstm cnn_lstm_attention
+  --models cnn_lstm cnn_gru cnn_bilstm cnn_lstm_attention \
+  --variants base deep_cnn bilstm_encoder additive_attention multihead_attention
 ```
 
 Default config nằm ở `configs/task3/task3.yaml`; có thể dùng `--models`,
 `--variants`, `--epochs`, `--seeds` hoặc `--config` để ghi đè khi chạy. Nếu dữ liệu local được giải nén
 theo layout `data/train/train` và `data/test/test`, có thể bỏ `--data-dir` vì
 loader tự nhận diện layout này.
-Script lần lượt huấn luyện các trial được chọn: CNN encoder + LSTM decoder và CNN encoder + LSTM decoder với attention.
+Source hiện có bốn họ model: `cnn_lstm`, `cnn_gru`, `cnn_bilstm` và `cnn_lstm_attention`.
+Các biến thể gồm `base`, `deep_cnn`, `bilstm_encoder`, `additive_attention` và
+`multihead_attention`. Notebook [task3_kaggle.ipynb](notebooks/task3_kaggle.ipynb)
+được cấu hình để chạy toàn bộ 4 × 5 = 20 trials với seed 42; đặt `SELECT=True`
+trong notebook nếu muốn chọn winner theo validation trước khi chấm test.
 Checkpoint của từng trial được lưu trong thư mục run dưới dạng `.keras`.
 
 CNN có ba block Conv2D/MaxPooling. Decoder là LSTM tự hồi quy: khi train dùng teacher forcing, khi dự đoán thì token dự đoán ở bước trước là input cho bước sau.
@@ -133,6 +138,7 @@ R²/NSE dùng cùng công thức cho target đơn và trả null nếu phương 
 
 Mỗi trial lưu `metrics.json`, `predictions_train.csv`, `predictions_validation.csv`, `predictions_test.csv`, `error_analysis.csv`, `history.json`, `loss.png` và `model.keras`.
 Thư mục run có `results.csv`, `summary.csv` và thêm `winners.csv` khi dùng `--select`.
+Report kết quả nằm ở [report/task3.md](report/task3.md).
 
 ## Cấu trúc và checkpoint
 

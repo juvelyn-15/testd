@@ -1,62 +1,80 @@
-# Task 3 — Nhận dạng chuỗi chữ số SVHN bằng CNN–LSTM
+# Task 3 — Nhận dạng chuỗi chữ số SVHN bằng CNN encoder và RNN decoder
 
-## Kết luận về mức độ hoàn thành
+## Tóm tắt trạng thái
 
-Notebook Kaggle đã được cập nhật để chạy benchmark đầy đủ gồm **4 họ mô hình × 5 biến thể = 20 trials**, cùng seed 42:
+Notebook Kaggle đã được cấu hình để chạy benchmark **4 họ mô hình × 5 lựa chọn biến thể = 20 trials**, với seed 42:
 
 - Họ mô hình: `cnn_lstm`, `cnn_gru`, `cnn_bilstm`, `cnn_lstm_attention`.
-- Biến thể: `base`, `deep_cnn`, `bilstm_encoder`, `additive_attention`, `multihead_attention`.
-- Notebook chạy `SELECT=False`, nên mỗi trial sẽ được đánh giá trên train, validation và test.
+- Biến thể truyền qua CLI: `base`, `deep_cnn`, `bilstm_encoder`, `additive_attention`, `multihead_attention`.
+- `SELECT=False`, vì vậy mỗi trial được đánh giá trên train, validation và test.
 
-Tuy nhiên, tại thời điểm viết report này, thư mục output hiện có mới là run cũ của **2 mô hình**, cùng biến thể `base`:
-
-1. `cnn_lstm`: CNN encoder + LSTM decoder tự hồi quy.
-2. `cnn_lstm_attention`: CNN encoder + LSTM decoder + attention.
-
-Hai mô hình này **đã được train đầy đủ** trên Kaggle GPU với 30 epoch/mô hình. Mỗi trial đều có checkpoint `model.keras`, `config.json`, `history.json`, `metrics.json`, dự báo trên cả ba split, `error_analysis.csv`, loss plot và confusion matrix. Số dòng dự báo cũng khớp với số mẫu:
-
-| Split | Số mẫu | Dự báo mỗi mô hình |
-| --- | ---: | ---: |
-| Train | 30.061 | 30.061 |
-| Validation | 3.341 | 3.341 |
-| Test | 13.068 | 13.068 |
-
-Run cũ đã hoàn tất và đủ artefact cho 2 trial nói trên. Hai họ `cnn_gru`, `cnn_bilstm` và các biến thể mở rộng sẽ có kết quả sau khi notebook mới được chạy lại trên Kaggle; report này không gán kết quả cho các trial chưa có output.
+Output local hiện vẫn là run Kaggle trước đó, chỉ gồm hai trial `cnn_lstm_base_seed42` và `cnn_lstm_attention_base_seed42`. Do đó các số liệu trong báo cáo dưới đây là kết quả đã có; 18 trial mở rộng chưa được ghi nhận là đã chạy cho đến khi output benchmark mới được tải về.
 
 ## 1. Dữ liệu và tiền xử lý
 
-Thí nghiệm dùng bộ SVHN Full Numbers, gồm 33.402 ảnh train ban đầu và 13.068 ảnh test. Tập train được chia trong bộ nhớ theo seed 42 thành 30.061 mẫu train và 3.341 mẫu validation; test giữ nguyên 13.068 ảnh. Ảnh được crop vùng chứa toàn bộ chuỗi số, giữ tỉ lệ, pad về kích thước RGB `64 × 128`. Nhãn số 10 của SVHN được đổi thành chữ số 0 và các chữ số được sắp từ trái sang phải.
+Thí nghiệm dùng SVHN Full Numbers, gồm 33.402 ảnh train và 13.068 ảnh test. Không dùng tập `extra` hoặc ảnh single-digit `*_32x32.mat`. Tập train được chia trong bộ nhớ bằng `split_seed=42` thành 30.061 ảnh train và 3.341 ảnh validation; test giữ nguyên 13.068 ảnh.
 
-Decoder dùng token SOS/EOS/PAD, train bằng teacher forcing và inference tự hồi quy. Padding không đóng góp vào loss. Các phép tăng cường chỉ thay đổi nhẹ độ sáng và tương phản.
+Mỗi ảnh được crop vùng bao toàn bộ chuỗi số với lề 5%, giữ tỉ lệ và pad về RGB `64 × 128`. Nhãn SVHN được đổi số 10 thành chữ số 0 và sắp theo thứ tự trái sang phải. Decoder dùng các token SOS/EOS/PAD; khi train dùng teacher forcing, còn khi đánh giá sinh chuỗi tự hồi quy.
 
-## 2. Cấu hình huấn luyện thực tế
+## 2. Kiến trúc
+
+Kiến trúc chung gồm ba block Conv2D/MaxPooling, average pooling theo chiều cao để tạo 16 vector đặc trưng theo chiều ngang, sau đó tạo trạng thái khởi tạo cho decoder từ phép pooling toàn cục.
+
+| Họ / biến thể | Cách xây dựng |
+| --- | --- |
+| `cnn_lstm` | CNN encoder + LSTM decoder |
+| `cnn_gru` | CNN encoder + GRU decoder |
+| `cnn_bilstm` | CNN encoder + BiLSTM encoder + LSTM decoder |
+| `cnn_lstm_attention` | CNN encoder + LSTM decoder + dot-product attention |
+| `deep_cnn` | Thêm một Conv2D sau block CNN thứ ba |
+| `bilstm_encoder` | Thêm BiLSTM encoder theo logic của `build_model` |
+| `additive_attention` | Dùng `AdditiveAttention` |
+| `multihead_attention` | Dùng `MultiHeadAttention` 4 head |
+
+Trong cấu hình notebook hiện tại, `VARIANTS` gồm cả `bilstm_encoder`, nên lệnh Kaggle truyền 20 tổ hợp model–variant. Hàm `applies()` trong source mô tả các variant nào thực sự có ý nghĩa cho từng họ; vì vậy khi phân tích kết quả cần kiểm tra cả tên trial và số tham số, không chỉ đếm số dòng.
+
+## 3. Cấu hình huấn luyện
 
 | Thiết lập | Giá trị |
 | --- | --- |
-| Seed train / split | 42 / 42 |
-| Batch size | 64 |
+| Input | ảnh RGB `64 × 128` |
+| Output | tối đa `max_digits + 1` token, gồm EOS |
 | Hidden size | 64 |
 | Embedding size | 32 |
-| Learning rate | 0,001 |
-| Optimizer | Adam, global clip norm 1,0 |
+| Loss | sparse categorical cross-entropy từ logits |
+| Optimizer | Adam, learning rate 0,001 |
+| Gradient clipping | global clip norm 1,0 |
+| Batch size | 64 |
 | Epoch tối đa | 30 |
-| Early stopping patience | 5 |
+| Early stopping | theo `val_loss`, patience 5, nạp checkpoint tốt nhất |
+| Augmentation | thay đổi nhẹ brightness/contrast trên train |
+| Seed train / split | 42 / 42 |
 | Thiết bị | Kaggle GPU (`/GPU:0`) |
-| Max digits | 6 |
-| Commit dùng trên Kaggle | `e5553bb931a8a62b15d899967da9c49d2c24c8a0` |
 
-Cả hai mô hình đều chạy đủ 30 epoch. Checkpoint tốt nhất được chọn theo `val_loss`: epoch 28 cho `cnn_lstm` và epoch 29 cho `cnn_lstm_attention`. Do validation loss chưa xấu đi liên tiếp đủ 5 epoch, early stopping không dừng sớm.
+Metric được tính sau train bằng inference tự hồi quy trên cả ba split. Padding không đóng góp vào loss và inference không cho sinh PAD/SOS.
 
-| Mô hình | Tham số | Thời gian train | Best epoch |
-| --- | ---: | ---: | ---: |
-| `cnn_lstm` | 90.733 | 1.054,6 giây | 28 |
-| `cnn_lstm_attention` | 91.565 | 1.057,8 giây | 29 |
+## 4. Metric
 
-Attention chỉ thêm 832 tham số, tương đương khoảng 0,9% so với mô hình cơ sở.
+- **Exact sequence accuracy:** tỉ lệ ảnh có toàn bộ chuỗi dự đoán đúng.
+- **CER:** tổng khoảng cách Levenshtein chia tổng số chữ số thật; càng thấp càng tốt.
+- **Digit accuracy:** độ chính xác ở mức chữ số.
+- **Length accuracy:** độ chính xác của độ dài chuỗi.
+- **MAE, RMSE, R²/NSE:** tính sau khi chuyển chuỗi thành số nguyên; chỉ dùng các dự báo hợp lệ.
 
-## 3. Kết quả trên validation và test
+Metric số nhạy với vị trí chữ số: sai ở hàng cao làm MAE/RMSE tăng mạnh. Vì vậy exact sequence, CER và digit accuracy là các chỉ số chính để đánh giá nhận dạng.
 
-`Exact sequence accuracy` là tỉ lệ cả chuỗi được dự đoán chính xác; `CER` là character error rate, càng thấp càng tốt. `Digit accuracy` và `length accuracy` lần lượt đo độ đúng ở mức chữ số và độ dài chuỗi. Các metric số (`MAE`, `RMSE`, `R²/NSE`) được tính trên những dự báo chuyển được thành số; ở đây tất cả dự báo đều hợp lệ.
+## 5. Kết quả run Kaggle hiện có
+
+Run hiện có dùng commit `e5553bb931a8a62b15d899967da9c49d2c24c8a0`, seed 42, chỉ train hai mô hình `base`. Cả hai chạy đủ 30 epoch và có checkpoint, history, metrics, predictions, error analysis, loss plot và confusion matrix.
+
+### Test
+
+| Mô hình | Exact sequence | CER | Digit accuracy | Length accuracy | MAE | RMSE | R²/NSE | Invalid |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cnn_lstm` | 0,2551 | 0,5990 | 0,4156 | 0,8919 | 53,15 | **222,66** | **0,3016** | 0 |
+| `cnn_lstm_attention` | **0,4160** | **0,4303** | **0,5857** | **0,8991** | **50,39** | 236,84 | 0,2098 | 0 |
+
+Attention tăng exact sequence accuracy từ 25,51% lên 41,60% và tăng digit accuracy từ 41,56% lên 58,57%. CER giảm từ 0,5990 xuống 0,4303 và MAE giảm khoảng 5,2%. Ngược lại, RMSE và R²/NSE của attention kém hơn do một số lỗi số học lớn nhạy với outlier.
 
 ### Validation
 
@@ -65,26 +83,7 @@ Attention chỉ thêm 832 tham số, tương đương khoảng 0,9% so với mô
 | `cnn_lstm` | 0,2436 | 0,5931 | 0,4055 | 0,8752 | 107,22 | 395,42 | 0,4438 |
 | `cnn_lstm_attention` | **0,4325** | **0,4044** | **0,5939** | **0,8970** | **94,42** | 426,57 | 0,3527 |
 
-### Test
-
-| Mô hình | Exact sequence | CER | Digit accuracy | Length accuracy | MAE | RMSE | R²/NSE |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `cnn_lstm` | 0,2551 | 0,5990 | 0,4156 | 0,8919 | 53,15 | **222,66** | **0,3016** |
-| `cnn_lstm_attention` | **0,4160** | **0,4303** | **0,5857** | **0,8991** | **50,39** | 236,84 | 0,2098 |
-
-Trên test, attention tăng exact sequence accuracy từ 25,51% lên 41,60%, tức tăng 16,09 điểm phần trăm (khoảng 63,0% tương đối). CER giảm từ 0,5990 xuống 0,4303 và digit accuracy tăng từ 41,56% lên 58,57%. MAE số giảm khoảng 5,2%. Ngược lại, RMSE tăng khoảng 6,4% và R²/NSE giảm; điều này cho thấy attention có nhiều chuỗi/chữ số đúng hơn nhưng vẫn còn một số lỗi số học lớn, làm RMSE nhạy với outlier.
-
-Attention cũng có khoảng cách train–test nhỏ hơn ở các metric chuỗi:
-
-- Exact sequence: train 46,01% → test 41,60%, giảm 4,41 điểm phần trăm.
-- CER: train 0,3846 → test 0,4303.
-- Digit accuracy: train 61,29% → test 58,57%.
-
-Với `cnn_lstm`, exact sequence trên train là 25,81% và trên test là 25,51%, nhưng mức độ chính xác từng chữ số vẫn thấp hơn rõ rệt. Kết quả này cho thấy attention giúp decoder khai thác tốt hơn các vector đặc trưng theo chiều ngang của ảnh.
-
-## 4. So sánh với baseline
-
-Hai baseline được chạy trên cùng các split và cùng quy ước metric:
+### So sánh baseline trên test
 
 | Mô hình | Exact sequence | CER | Digit accuracy | Length accuracy | MAE | RMSE | R²/NSE |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -93,30 +92,37 @@ Hai baseline được chạy trên cùng các split và cùng quy ước metric:
 | `cnn_lstm` | 0,2551 | 0,5990 | 0,4156 | 0,8919 | 53,15 | **222,66** | **0,3016** |
 | `cnn_lstm_attention` | **0,4160** | **0,4303** | **0,5857** | **0,8991** | **50,39** | 236,84 | 0,2098 |
 
-Cả hai mô hình học sâu đều vượt baseline `most_common` trên exact sequence, CER, digit accuracy và length accuracy. Attention đạt exact sequence cao hơn baseline 38,52 điểm phần trăm và RMSE thấp hơn 42,88 đơn vị. `cnn_lstm` có RMSE và R²/NSE tốt nhất trên test, trong khi `cnn_lstm_attention` là mô hình tốt nhất theo các metric nhận dạng chuỗi chính.
+Cả hai mô hình học sâu vượt `most_common` trên các metric nhận dạng chuỗi. Attention là mô hình tốt nhất theo exact sequence, CER, digit accuracy và length accuracy trong run hiện có; `cnn_lstm` tốt hơn theo RMSE và R²/NSE.
 
-## 5. Phân tích lỗi
+## 6. Phân tích lỗi
 
-Lỗi tăng mạnh khi chuỗi dài hơn. Trên test, `cnn_lstm_attention` đạt exact sequence accuracy khoảng 67,50% với chuỗi một chữ số, 41,34% với hai chữ số, 14,46% với ba chữ số và 3,42% với bốn chữ số. Theo vị trí, độ chính xác giảm từ 69,61% ở chữ số đầu xuống 51,88% ở chữ số thứ hai, 28,58% ở chữ số thứ ba và 13,51% ở chữ số thứ tư.
+Với `cnn_lstm_attention` trên test, exact sequence accuracy giảm theo độ dài chuỗi: khoảng 67,50% cho chuỗi một chữ số, 41,34% cho hai chữ số, 14,46% cho ba chữ số và 3,42% cho bốn chữ số. Theo vị trí, độ chính xác giảm từ 69,61% ở chữ số đầu xuống 51,88%, 28,58% và 13,51% ở các vị trí tiếp theo.
 
-Điều này giải thích vì sao length accuracy gần 90% nhưng exact sequence accuracy chỉ 41,60%: mô hình thường dự đoán được độ dài hoặc một phần chuỗi, nhưng chỉ cần sai một chữ số thì toàn bộ chuỗi bị tính là sai. Các nhầm lẫn phổ biến trong confusion matrix test của attention gồm các cặp `3 ↔ 5`, `0 ↔ 6`, `8 ↔ 6/9` và `9 ↔ 5/6`; đây là các lỗi ở mức chữ số, không phải lỗi sinh token không hợp lệ.
+Vì exact sequence chỉ tính đúng khi toàn bộ chuỗi đúng, mô hình có thể đạt length accuracy gần 90% nhưng exact sequence chỉ 41,60%. Cả hai mô hình đều có `invalid_predictions=0` trên test.
 
-Không có dự báo không hợp lệ ở test cho cả hai mô hình (`invalid_predictions = 0`, `numeric_count = 13.068`).
+## 7. Trạng thái benchmark đầy đủ
 
-## 6. Kết luận của run hiện có và trạng thái benchmark mới
+Notebook mới đã sẵn sàng chạy 20 trials. Sau khi Kaggle chạy xong, cần cập nhật report bằng `results.csv` và `summary.csv` của run mới, bổ sung:
 
-Đối với run hiện có, pipeline đã chạy hoàn chỉnh cho hai mô hình. `cnn_lstm_attention` là lựa chọn tốt nhất nếu tiêu chí chính là nhận dạng chuỗi SVHN: exact sequence accuracy 41,60%, CER 0,4303 và digit accuracy 58,57%. `cnn_lstm` vẫn có ưu thế ở RMSE/R² số học trên test, nên có thể giữ làm mô hình đối chứng.
+1. Bảng validation/test của toàn bộ trial.
+2. Bảng xếp hạng theo exact sequence accuracy và CER.
+3. So sánh số tham số, thời gian train và loss.
+4. Confusion matrix, accuracy theo độ dài/vị trí và các ví dụ lỗi của model tốt nhất.
 
-Notebook mới đã sẵn sàng cho benchmark 20 trials. Sau khi chạy Kaggle, cần thay các bảng kết quả trong report bằng `results.csv`/`summary.csv` của run mới và cập nhật phần phân tích winner. Kết quả hiện chỉ dựa trên một seed (42); nếu cần kết luận về độ ổn định, nên chạy thêm seed và báo cáo mean ± sample standard deviation.
+Các trial mở rộng chưa được coi là có kết quả chỉ từ việc notebook đã được sửa; cần có artefact tương ứng trong `results/task3-runs`.
 
-## 7. Artefacts và khả năng tái lập
+## 8. Artefacts
 
-- [Run metadata](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/run.json)
-- [Bảng kết quả đầy đủ](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/results.csv)
-- [Bảng tổng hợp](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/summary.csv)
-- [Metrics và checkpoint `cnn_lstm`](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/cnn_lstm_base_seed42/)
-- [Metrics và checkpoint `cnn_lstm_attention`](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/cnn_lstm_attention_base_seed42/)
-- [Kết quả baseline](../results/task3-runs/member-d/baselines/baselines_with_numeric.csv)
-- [Notebook Kaggle dùng để train](../notebooks/task3_kaggle.ipynb)
+- [Notebook Kaggle](../notebooks/task3_kaggle.ipynb)
+- [Run metadata hiện có](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/run.json)
+- [Kết quả hiện có](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/results.csv)
+- [Bảng tổng hợp hiện có](../results/task3-runs/member-d/task3_20261127T105913Z_5s_2ok0s/summary.csv)
+- [Baseline](../results/task3-runs/member-d/baselines/baselines_with_numeric.csv)
+- [Source kiến trúc](../src/task3/architectures.py)
 
-Các link kết quả ở trên trỏ tới run cũ `task3_20261127T105913Z_5s_2ok0s`; chúng sẽ được bổ sung/cập nhật sau khi Kaggle hoàn tất benchmark 20 trials.
+## 9. Giới hạn
+
+- Kết quả hiện có chỉ dùng một seed 42.
+- Output hiện tại chưa bao phủ 18 trial mở rộng của cấu hình benchmark mới.
+- Metric số không phản ánh đầy đủ lỗi ký tự và leading zero.
+- Cần chạy thêm nhiều seed nếu muốn báo cáo độ ổn định bằng mean ± sample standard deviation.
