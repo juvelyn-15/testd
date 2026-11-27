@@ -84,23 +84,30 @@ def train_model(build_model, config, weather=None, run_dir=None, evaluation_spli
         }
         save_json(checkpoint.with_suffix(".json"), metadata)
         save_json(output_dir / "config.json", metadata)
-        model.compile(
-            optimizer=Adam(
-                learning_rate=config["learning_rate"],
-                global_clipnorm=config["gradient_clip"],
-            ),
-            loss=config["loss"],
-            metrics=["mae"],
+        optimizer = Adam(
+            learning_rate=config["learning_rate"],
+            global_clipnorm=config["gradient_clip"],
+            use_ema="ema_momentum" in config,
+            ema_momentum=config.get("ema_momentum", 0.99),
         )
+        model.compile(optimizer=optimizer, loss=config["loss"], metrics=["mae"])
         if evaluation_split == "test":
             model.summary()
+        callbacks = training_callbacks(config, checkpoint)
+        if optimizer.use_ema:
+            callbacks[0].restore_best_weights = False
+            callbacks.insert(0, tf.keras.callbacks.SwapEMAWeights(swap_on_epoch=True))
+        if "lr_patience" in config:
+            callbacks.append(tf.keras.callbacks.ReduceLROnPlateau(
+                monitor="val_loss", factor=0.5, patience=config["lr_patience"], min_lr=1e-5
+            ))
         history = model.fit(
             X_train,
             y_train,
             validation_data=(X_val, y_val),
             epochs=config["epochs"],
             batch_size=batch_size,
-            callbacks=training_callbacks(config, checkpoint),
+            callbacks=callbacks,
             shuffle=config["shuffle"],
             verbose=2,
         )

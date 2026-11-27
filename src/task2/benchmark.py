@@ -30,8 +30,8 @@ MODES = ("direct", "residual")
 CONFIG_COLUMNS = ["model", "mode", "input_length"]
 
 
-def aligned_weather(window):
-    datasets, stats = load_weather(DATA_DIR, window, HORIZON)
+def aligned_weather(window, include_clock=False):
+    datasets, stats = load_weather(DATA_DIR, window, HORIZON, include_clock=include_clock)
     # Score the same target timestamps for every lookback, within each split.
     start = max(WINDOWS) - window
     return {split: (x[start:], y[start:]) for split, (x, y) in datasets.items()}, stats

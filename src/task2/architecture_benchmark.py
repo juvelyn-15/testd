@@ -12,7 +12,13 @@ import pandas as pd
 import tensorflow as tf
 
 from src.common.training import save_json
-from src.task2.architectures import architecture_builder
+from src.task2.architectures import (
+    BOOST_VARIANTS,
+    LOCAL_VARIANTS,
+    MULTIHEAD_VARIANTS,
+    SCHEDULED_VARIANTS,
+    architecture_builder,
+)
 from src.task2.benchmark import DATA_DIR, HORIZON, aligned_weather, fit_candidate, run_on_gpus
 from src.task2.evaluate import evaluate
 from src.task2.models import gru, lstm, lstm_attention
@@ -44,10 +50,26 @@ def run_trials(run_dir, trials, seed, target_column, worker):
             "architecture": variant,
             "evaluation_split": "validation",
         }
+        if variant in ("shuffled", "local_mlp", "multiscale"):
+            config["shuffle"] = True
+        if variant in LOCAL_VARIANTS:
+            config.update(batch_size=128, epochs=65, patience=8)
+        if variant in SCHEDULED_VARIANTS:
+            config.update(lr_patience=3, patience=14)
+        if variant == "diurnal":
+            config["include_clock"] = True
+        if variant in ("ema", "scheduled_ema"):
+            config["ema_momentum"] = 0.999
         print(f"Training {family} {variant} L{window} seed {seed}", flush=True)
         trial_dir = run_dir / f"{family}_{variant}"
-        build = architecture_builder(family, model.build_model, variant, target_column)
-        metrics, trial = fit_candidate(build, config, aligned_weather(window), trial_dir)
+        weather = aligned_weather(window, include_clock=config.get("include_clock", False))
+        delta_scale = None
+        if variant == "normalized_delta":
+            X_train = weather[0]["train"][0]
+            changes = X_train[:, -1] - X_train[:, -2]
+            delta_scale = changes.std(axis=0).clip(min=0.01).tolist()
+        build = architecture_builder(family, model.build_model, variant, target_column, delta_scale)
+        metrics, trial = fit_candidate(build, config, weather, trial_dir)
         trial["checkpoint"] = str(trial["checkpoint"].relative_to(run_dir))
         for scope, scores in metrics.items():
             rows.append({
@@ -66,7 +88,7 @@ def run_trials(run_dir, trials, seed, target_column, worker):
         )
 
 
-def summarize(run_dir, evaluate_all=False):
+def summarize(run_dir, evaluate_all=False, validation_only=False):
     validation = pd.concat(
         [pd.read_csv(path) for path in sorted(run_dir.glob("worker_*.csv"))], ignore_index=True
     )
@@ -77,12 +99,15 @@ def summarize(run_dir, evaluate_all=False):
         .drop_duplicates("model")
     )
     winners.to_csv(run_dir / "winners.csv", index=False)
+    print(winners[["model", "architecture", "input_length", "rmse"]].to_string(index=False))
+    if validation_only:
+        return
     rows = []
     finalists = overall if evaluate_all else winners
     for row in finalists.itertuples():
-        dataset, stats = aligned_weather(row.input_length)
         checkpoint = run_dir / row.checkpoint
         config = json.loads(checkpoint.with_suffix(".json").read_text())
+        dataset, stats = aligned_weather(row.input_length, include_clock=config.get("include_clock", False))
         with tf.device("/GPU:0"):
             model = tf.keras.models.load_model(checkpoint, compile=False)
             output = run_dir / "test" / f"{row.model}_{row.architecture}"
@@ -97,7 +122,6 @@ def summarize(run_dir, evaluate_all=False):
                 **scores,
             })
     pd.DataFrame(rows).to_csv(run_dir / "test.csv", index=False)
-    print(winners[["model", "architecture", "input_length", "rmse"]].to_string(index=False))
 
 
 def main():
@@ -105,6 +129,7 @@ def main():
     parser.add_argument("--runs-dir", type=Path, default=ROOT / "results/task2/architectures")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--confirm", type=Path, help="Repeat the variants in a prior winners.csv.")
+    parser.add_argument("--validation-only", action="store_true", help="Skip test inference during screening.")
     parser.add_argument("--worker", type=int, help=argparse.SUPPRESS)
     parser.add_argument("--workers", type=int, default=1, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -119,9 +144,11 @@ def main():
     if args.confirm:
         selected = pd.read_csv(args.confirm)
         trials = list(zip(selected.model, selected.architecture))
-        if {family for family, _ in trials} != set(MODELS) or len(set(trials)) != len(trials):
-            parser.error("Confirmation requires distinct candidates covering all three model families.")
-        if any(trial not in TRIALS for trial in trials):
+        if not trials or len(set(trials)) != len(trials):
+            parser.error("Confirmation requires at least one distinct candidate.")
+        supported_trials = set(TRIALS) | {("lstm_attention", variant) for variant in MULTIHEAD_VARIANTS}
+        supported_trials.update((family, variant) for family in MODELS for variant in BOOST_VARIANTS)
+        if any(trial not in supported_trials for trial in trials):
             parser.error("The confirmation file contains an unknown architecture.")
 
     if args.worker is not None:
@@ -155,7 +182,7 @@ def main():
             command += ["--confirm", str(args.confirm.resolve())]
         commands.append(command)
     run_on_gpus(commands, workers)
-    summarize(run_dir, evaluate_all=args.confirm is not None)
+    summarize(run_dir, evaluate_all=args.confirm is not None, validation_only=args.validation_only)
 
 
 if __name__ == "__main__":
