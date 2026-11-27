@@ -11,7 +11,13 @@ from src.task3.baselines import (
     most_common_label,
     recognition_metrics,
 )
-from src.task3.model import build_model, predict_tokens
+from src.task3.architectures import build_model as build_architecture
+from src.task3.train import predict_tokens
+
+
+def build_model(max_len=4, use_attention=False, hidden_size=8):
+    name = "cnn_lstm_attention" if use_attention else "cnn_lstm"
+    return build_architecture(name, max_len=max_len, hidden_size=hidden_size)
 
 
 @pytest.mark.parametrize("use_attention", [False, True])

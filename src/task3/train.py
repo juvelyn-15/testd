@@ -1,6 +1,7 @@
 """Train and evaluate Task 3 CNN encoder/sequence decoder trials."""
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -85,7 +86,33 @@ def predict_split(model, records, max_digits, config, seed):
     return references, predictions
 
 
-def train_trial(model_name, variant, seed, config, records, max_digits, output_dir):
+def _evaluate_splits(model, output_dir, records, max_digits, config, seed, splits):
+    scores = {}
+    error_rows = []
+    for split in splits:
+        references, predictions = predict_split(
+            model, records[split], max_digits, config, seed
+        )
+        pd.DataFrame({"reference": references, "prediction": predictions}).to_csv(
+            output_dir / f"predictions_{split}.csv", index=False
+        )
+        rows = error_analysis(references, predictions)
+        rows.insert(0, "split", split)
+        error_rows.append(rows)
+        scores[split] = score_predictions(references, predictions)
+    return scores, pd.concat(error_rows, ignore_index=True)
+
+
+def train_trial(
+    model_name,
+    variant,
+    seed,
+    config,
+    records,
+    max_digits,
+    output_dir,
+    eval_splits=SPLITS,
+):
     output_dir = Path(output_dir) / f"{model_name}_{variant}_seed{seed}"
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = output_dir / "model.keras"
@@ -116,28 +143,17 @@ def train_trial(model_name, variant, seed, config, records, max_digits, output_d
             verbose=2,
         )
         model = load_model(checkpoint, compile=False)
-        scores = {}
-        error_rows = []
-        for split in SPLITS:
-            references, predictions = predict_split(
-                model, records[split], max_digits, config, seed
-            )
-            pd.DataFrame({"reference": references, "prediction": predictions}).to_csv(
-                output_dir / f"predictions_{split}.csv", index=False
-            )
-            rows = error_analysis(references, predictions)
-            rows.insert(0, "split", split)
-            error_rows.append(rows)
-            scores[split] = score_predictions(references, predictions)
+        scores, errors = _evaluate_splits(
+            model, output_dir, records, max_digits, config, seed, eval_splits
+        )
 
     rows = history_rows(history)
     save_json(output_dir / "history.json", rows)
     plot_loss(rows, output_dir / "loss.png")
-    pd.concat(error_rows, ignore_index=True).to_csv(
-        output_dir / "error_analysis.csv", index=False
-    )
+    errors.to_csv(output_dir / "error_analysis.csv", index=False)
     save_json(output_dir / "metrics.json", scores)
-    plot_confusion(scores["test"]["confusion_matrix"], output_dir / "confusion_matrix.png")
+    if "test" in scores:
+        plot_confusion(scores["test"]["confusion_matrix"], output_dir / "confusion_matrix.png")
 
     metadata = {
         **config,
@@ -153,6 +169,24 @@ def train_trial(model_name, variant, seed, config, records, max_digits, output_d
     }
     save_json(output_dir / "config.json", metadata)
     return output_dir
+
+
+def evaluate_trial(output_dir, records, max_digits, config, seed):
+    """Evaluate an already-selected checkpoint on the held-out test split."""
+    output_dir = Path(output_dir)
+    model = load_model(output_dir / "model.keras", compile=False)
+    scores, errors = _evaluate_splits(
+        model, output_dir, records, max_digits, config, seed, ("test",)
+    )
+    metrics_path = output_dir / "metrics.json"
+    all_scores = json.loads(metrics_path.read_text(encoding="utf-8"))
+    all_scores.update(scores)
+    save_json(metrics_path, all_scores)
+    old_errors = pd.read_csv(output_dir / "error_analysis.csv")
+    pd.concat([old_errors, errors], ignore_index=True).to_csv(
+        output_dir / "error_analysis.csv", index=False
+    )
+    plot_confusion(scores["test"]["confusion_matrix"], output_dir / "confusion_matrix.png")
 
 
 def _select_winners(results):
@@ -175,7 +209,14 @@ def run(models, variants, seeds, config, records, max_digits, output_dir, select
         for variant in variants:
             for seed in seeds:
                 train_trial(
-                    model_name, variant, seed, config, records, max_digits, output_dir
+                    model_name,
+                    variant,
+                    seed,
+                    config,
+                    records,
+                    max_digits,
+                    output_dir,
+                    eval_splits=("train", "validation") if select else SPLITS,
                 )
 
     results = summarize(output_dir)
@@ -185,6 +226,15 @@ def run(models, variants, seeds, config, records, max_digits, output_dir, select
     winners = _select_winners(results)
     winners.to_csv(output_dir / "winners.csv", index=False)
     winner_keys = set(zip(winners["model"], winners["variant"], winners["seed"]))
+    for model_name, variant, seed in winner_keys:
+        evaluate_trial(
+            output_dir / f"{model_name}_{variant}_seed{seed}",
+            records,
+            max_digits,
+            config,
+            seed,
+        )
+    results = summarize(output_dir)
     validation = results[results["split"] == "validation"]
     test = results[
         results.apply(
