@@ -142,3 +142,50 @@ python -m src.task2.architecture_benchmark --runs-dir /kaggle/working/task2-arch
 ```
 
 Lượt sàng lọc dùng seed 42 để xếp hạng theo RMSE validation. Các checkpoint đối chứng dự báo độ thay đổi lấy từ benchmark trước trên cùng split và seed. Dùng `--confirm đường_dẫn/danh_sách.csv` và `--seed` mới để chạy lại đúng các ứng viên đã chọn. CSV cần cột `model` và `architecture`. Lượt lặp đánh giá test cho tất cả ứng viên trong danh sách.
+
+### Sàng lọc 13 biến thể tại seed 42
+
+Dùng 36.739 cửa sổ train và 5.121 cửa sổ validation cùng mốc đích với benchmark trên. Phiên bản 8 chạy 10 biến thể, phiên bản 9 chạy thêm ba biến thể ngữ cảnh gần. [Kaggle phiên bản 8](https://www.kaggle.com/code/ltl1603/dl-group5-task2-member-b?scriptVersionId=374606330) · [Kaggle phiên bản 9](https://www.kaggle.com/code/ltl1603/dl-group5-task2-member-b?scriptVersionId=374612437)
+
+RMSE validation gộp, tính theo °C.
+
+| Kiến trúc | GRU L144 | LSTM L72 | LSTM + attention L144 |
+| --- | ---: | ---: | ---: |
+| Đối chứng dự báo độ thay đổi | 0.3979 | 0.3888 | 0.3914 |
+| `state_init` | 0.3965 | 0.3872 | 0.3986 |
+| `causal_conv` | 0.4007 | 0.3963 | 0.4067 |
+| `step_delta` | 0.3967 | 0.3902 | 0.3932 |
+| `multihead` | — | — | 0.3891 |
+| `recent_context` | 0.3887 | 0.3854 | 0.3872 |
+
+Ngữ cảnh gần có RMSE validation thấp nhất ở cả ba họ. Hai biến thể đứng đầu mỗi họ được giữ nguyên khi chạy thêm seed 123 và 2026. Với cả sáu biến thể đó, checkpoint seed 42 đã được đánh giá trên cùng 10.392 cửa sổ test.
+
+### Kiểm tra sáu kiến trúc qua ba seed
+
+Phiên bản 10 bổ sung 12 lượt xác nhận, nâng tổng số lên 25 lượt train tập trung vào kiến trúc. Đối chứng của mỗi họ là mô hình dự báo độ thay đổi đã chọn ở benchmark trước tại cùng cửa sổ. Các giá trị dưới đây tính bằng °C và ghi mean ± SD mẫu trên ba seed 42, 123 và 2026. Mỗi seed dùng cùng các mốc đích. [Kaggle phiên bản 10, commit `ff5b071`](https://www.kaggle.com/code/ltl1603/dl-group5-task2-member-b?scriptVersionId=374615238)
+
+| Mô hình | Kiến trúc | Tham số | RMSE validation | RMSE test |
+| --- | --- | ---: | ---: | ---: |
+| GRU L144 | Đối chứng | 41.729 | 0,3984 ± 0,0020 | 0,4500 ± 0,0241 |
+| GRU L144 | Truyền trạng thái decoder | 41.729 | 0,4000 ± 0,0051 | 0,4518 ± 0,0481 |
+| GRU L144 | Ngữ cảnh gần | 41.735 | **0,3917 ± 0,0047** | **0,4313 ± 0,0277** |
+| LSTM L72 | Đối chứng | 55.105 | 0,3876 ± 0,0023 | 0,4143 ± 0,0384 |
+| LSTM L72 | Truyền trạng thái decoder | 55.105 | 0,3893 ± 0,0025 | **0,4121 ± 0,0053** |
+| LSTM L72 | Ngữ cảnh gần | 55.111 | **0,3838 ± 0,0014** | 0,4228 ± 0,0034 |
+| LSTM + attention L144 | Đối chứng một đầu | 55.169 | 0,3921 ± 0,0025 | 0,4034 ± 0,0076 |
+| LSTM + attention L144 | Ngữ cảnh gần | 55.175 | 0,3937 ± 0,0065 | 0,4022 ± 0,0091 |
+| LSTM + attention L144 | Attention 4 đầu | 71.809 | **0,3904 ± 0,0023** | **0,3895 ± 0,0118** |
+
+GRU ngữ cảnh gần giảm RMSE test trung bình 4,2% với 6 tham số bổ sung. Mức giảm xuất hiện ở hai trong ba seed. Trong họ LSTM, ngữ cảnh gần tốt nhất trên validation và ở bước dự báo 1. Truyền trạng thái decoder có RMSE test gộp thấp nhất trong họ LSTM, giảm 0,5% so với đối chứng và chỉ thắng ở một seed.
+
+Attention 4 đầu giảm RMSE validation và test so với attention một đầu ở cả ba seed. RMSE test gộp giảm 3,4%, với MAE trung bình 0,2666°C, R²/NSE trung bình 0,9939 và tăng 16.640 tham số.
+
+| Bước | GRU L144 ngữ cảnh gần | LSTM L72 ngữ cảnh gần | LSTM + attention L144 4 đầu |
+| ---: | ---: | ---: | ---: |
+| 1 | 0,1589 | **0,1528** | 0,1712 |
+| 2 | 0,2874 | 0,2792 | **0,2762** |
+| 3 | 0,4064 | 0,3967 | **0,3703** |
+| 4 | 0,5203 | 0,5098 | **0,4623** |
+| 5 | 0,6213 | 0,6125 | **0,5498** |
+
+Bảng từng bước so sánh ba kiến trúc được chọn theo RMSE validation trung bình của từng họ. LSTM + attention 4 đầu là cấu hình có RMSE test gộp thấp nhất trong benchmark này. Checkpoint seed 2026 của kiến trúc đó có RMSE validation thấp nhất trong ba seed và đạt RMSE test 0,3841°C. Các metric test được đối chiếu lại từ 18 file dự báo của sáu kiến trúc trên cùng 10.392 cửa sổ.
