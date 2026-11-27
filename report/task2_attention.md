@@ -126,3 +126,18 @@ Các ô kết quả dùng mean ± SD. Mức giảm tính từ hai RMSE trung bì
 | 5 | 0,6604 | 0,6357 | 0,5918 | **0,5758** |
 
 Bảng trên ghi RMSE test trung bình theo seed, tính bằng °C. Persistence là đối chứng xác định với RMSE gộp 0,4646°C trên cùng 10.392 cửa sổ test. LSTM + attention L144 có RMSE gộp trung bình thấp nhất và SD nhỏ nhất trong ba cấu hình được chọn. LSTM L72 có RMSE thấp nhất ở bước 1.
+
+## Benchmark kiến trúc theo từng họ
+
+Mỗi họ giữ cửa sổ đã chọn ở benchmark trước. GRU và LSTM + attention dùng 144 mốc, LSTM dùng 72 mốc. Các biến thể giữ 64 units, cách huấn luyện, các mốc đích đã căn chỉnh và đường cộng nhiệt độ cuối của cấu hình đối chứng.
+
+- `state_init` truyền trạng thái cuối của encoder sang trạng thái ban đầu của decoder. [Keras LSTM](https://keras.io/api/layers/recurrent_layers/lstm/)
+- `causal_conv` thêm tích chập nhân 5 với 32 kênh trước encoder và ghép đặc trưng mới với input gốc. [Keras Conv1D](https://keras.io/api/layers/convolution_layers/convolution1d/)
+- `step_delta` dự báo độ thay đổi giữa từng cặp mốc liên tiếp, rồi cộng dồn để ra 5 giá trị nhiệt độ.
+- `multihead` thay attention một đầu bằng cross-attention 4 đầu cho họ LSTM + attention. [Keras MultiHeadAttention](https://keras.io/api/layers/attention_layers/multi_head_attention/)
+
+```bash
+python -m src.task2.architecture_benchmark --runs-dir /kaggle/working/task2-architectures/member-b
+```
+
+Lượt sàng lọc dùng seed 42 và chọn ứng viên có RMSE validation thấp nhất cho mỗi họ. Các checkpoint đối chứng dự báo độ thay đổi lấy từ benchmark trước trên cùng split và seed. Dùng `--confirm đường_dẫn/winners.csv` và `--seed` mới để chạy lại đúng các ứng viên đã chọn.
