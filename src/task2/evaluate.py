@@ -16,6 +16,13 @@ from src.common.training import save_json
 from src.task2.data import load_weather
 
 
+def correct_horizon_bias(model, bias):
+    """Subtract fixed validation offsets in the model's normalized units."""
+    offset = (-np.asarray(bias)).tolist()
+    forecast = tf.keras.layers.Rescaling(1.0, offset=offset, name="validation_bias")(model.output)
+    return tf.keras.Model(model.input, forecast, name=f"{model.name}_calibrated")
+
+
 def evaluate(model, dataset, stats, output_dir, batch_size=64, split="test"):
     X_test, y_test = dataset
     y_test = y_test * stats["std"] + stats["mean"]
@@ -80,19 +87,61 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--data-dir")
+    parser.add_argument("--download-data", action="store_true")
+    parser.add_argument("--align-window", type=int, help="Score the target timestamps of this lookback.")
+    parser.add_argument("--calibrated-checkpoint", type=Path, help="Save a copy with validation bias removed.")
     parser.add_argument("--output-dir", default="results/task2/evaluation")
     parser.add_argument("--device", default="/CPU:0")
     args = parser.parse_args()
     checkpoint = Path(args.checkpoint)
+    calibrated = args.calibrated_checkpoint
+    if calibrated and (
+        calibrated.suffix != ".keras"
+        or calibrated.exists()
+        or calibrated.with_suffix(".json").exists()
+    ):
+        parser.error("--calibrated-checkpoint requires a new .keras path.")
     config = json.loads(checkpoint.with_suffix(".json").read_text())
+    if args.device.startswith("/GPU") and not tf.config.list_physical_devices("GPU"):
+        parser.error("GPU unavailable.")
+    for gpu in tf.config.list_physical_devices("GPU"):
+        tf.config.experimental.set_memory_growth(gpu, True)
+    data_dir = Path(args.data_dir or config["data_dir"])
+    if args.download_data:
+        from src.task2.train import download_weather
+
+        download_weather(data_dir)
+    input_length = config["input_length"]
+    alignment = input_length if args.align_window is None else args.align_window
+    start = alignment - input_length
+    if start < 0:
+        parser.error("--align-window must be at least the checkpoint input length.")
     datasets, stats = load_weather(
-        args.data_dir or config["data_dir"], config["input_length"], config["horizon"]
+        data_dir, input_length, config["horizon"], include_clock=config.get("include_clock", False)
     )
+    x_test, y_test = datasets["test"]
+    if start >= len(x_test):
+        parser.error("--align-window leaves no test windows.")
     with tf.device(args.device):
         model = load_model(checkpoint, compile=False)
+        if calibrated:
+            x_val, y_val = datasets["validation"]
+            if start >= len(x_val):
+                parser.error("--align-window leaves no validation windows for calibration.")
+            predictions = model.predict(x_val[start:], batch_size=config["batch_size"], verbose=0)
+            bias = (predictions - y_val[start:]).mean(axis=0)
+            model = correct_horizon_bias(model, bias)
+            calibrated.parent.mkdir(parents=True, exist_ok=True)
+            model.save(calibrated)
+            save_json(calibrated.with_suffix(".json"), {
+                **config,
+                "calibration_split": "validation",
+                "source_checkpoint": checkpoint.name,
+                "bias_celsius": (bias.ravel() * stats["std"]).tolist(),
+            })
         print(
             evaluate(
-                model, datasets["test"], stats, args.output_dir, config["batch_size"]
+                model, (x_test[start:], y_test[start:]), stats, args.output_dir, config["batch_size"]
             )
         )
 

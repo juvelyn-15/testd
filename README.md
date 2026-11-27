@@ -38,6 +38,8 @@ Dữ liệu gốc không bị sửa; mọi xử lý chỉ thực hiện trong b�
 
 ## Task 2
 
+[Kết quả chốt và hướng dẫn bàn giao Task 2](report/task2_handoff.md) có bảng metric, thông tin gói checkpoint đủ ba seed và lệnh đánh giá lại trên GPU.
+
 Mỗi mô hình có file cấu hình riêng trong `configs/task2/`: [GRU](configs/task2/gru.yaml), [LSTM](configs/task2/lstm.yaml) và [LSTM + attention](configs/task2/lstm_attention.yaml). Lệnh sau đọc cả ba file và chạy lần lượt từng mô hình.
 
 ```bash

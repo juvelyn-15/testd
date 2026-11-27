@@ -30,8 +30,8 @@ MODES = ("direct", "residual")
 CONFIG_COLUMNS = ["model", "mode", "input_length"]
 
 
-def aligned_weather(window):
-    datasets, stats = load_weather(DATA_DIR, window, HORIZON)
+def aligned_weather(window, include_clock=False):
+    datasets, stats = load_weather(DATA_DIR, window, HORIZON, include_clock=include_clock)
     # Score the same target timestamps for every lookback, within each split.
     start = max(WINDOWS) - window
     return {split: (x[start:], y[start:]) for split, (x, y) in datasets.items()}, stats
@@ -46,6 +46,43 @@ def residual_builder(build_model, target_column):
         return tf.keras.Model(inputs, forecast, name=f"{delta_model.name}_residual")
 
     return build
+
+
+def fit_candidate(build_model, config, weather, trial_dir):
+    start = monotonic()
+    metrics = train_model(
+        build_model, config, weather, trial_dir, evaluation_split="validation"
+    )
+    seconds = round(monotonic() - start, 1)
+    name, window, seed = config["model_name"], config["input_length"], config["seed"]
+    run_id = f"{name}_L{window}_seed{seed}"
+    folder = trial_dir / "results" / run_id
+    history = json.loads((folder / "history.json").read_text())
+    info = json.loads((folder / "config.json").read_text())
+    return metrics, {
+        "parameters": info["parameters"],
+        "epochs": len(history),
+        "best_epoch": min(history, key=lambda row: row["validation"])["epoch"],
+        "seconds": seconds,
+        "checkpoint": trial_dir / "checkpoints" / f"{run_id}.keras",
+    }
+
+
+def run_on_gpus(commands, gpu_count):
+    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
+    devices = visible.split(",") if visible else [str(index) for index in range(gpu_count)]
+    with ThreadPoolExecutor(max_workers=min(gpu_count, len(commands))) as executor:
+        workers = [
+            executor.submit(
+                subprocess.run,
+                command,
+                env={**os.environ, "CUDA_VISIBLE_DEVICES": devices[index % gpu_count]},
+                check=True,
+            )
+            for index, command in enumerate(commands)
+        ]
+        for worker in workers:
+            worker.result()
 
 
 def train_candidates(run_dir, mode, seed, target_column, selection=None):
@@ -79,27 +116,15 @@ def train_candidates(run_dir, mode, seed, target_column, selection=None):
             build_model = model.build_model
             if mode == "residual":
                 build_model = residual_builder(build_model, target_column)
-            start = monotonic()
-            metrics = train_model(
-                build_model, config, weather, mode_dir, evaluation_split="validation"
-            )
-            seconds = monotonic() - start
-            run_id = f"{name}_L{window}_seed{seed}"
-            folder = mode_dir / "results" / run_id
-            history = json.loads((folder / "history.json").read_text())
-            info = json.loads((folder / "config.json").read_text())
-            checkpoint = Path(mode) / "checkpoints" / f"{run_id}.keras"
+            metrics, trial = fit_candidate(build_model, config, weather, mode_dir)
+            trial["checkpoint"] = str(trial["checkpoint"].relative_to(run_dir))
             for scope, scores in metrics.items():
                 rows.append({
                     "model": name,
                     "mode": mode,
                     "input_length": window,
                     "seed": seed,
-                    "parameters": info["parameters"],
-                    "epochs": len(history),
-                    "best_epoch": min(history, key=lambda row: row["validation"])["epoch"],
-                    "seconds": round(seconds, 1),
-                    "checkpoint": str(checkpoint),
+                    **trial,
                     "scope": scope,
                     **scores,
                 })
@@ -203,25 +228,14 @@ def main():
     })
     print(f"Benchmark directory: {run_dir}", flush=True)
 
-    # Give each worker one GPU so parallel jobs have independent memory.
-    visible = os.environ.get("CUDA_VISIBLE_DEVICES")
-    devices = visible.split(",") if visible else [str(index) for index in range(len(gpus))]
-    with ThreadPoolExecutor(max_workers=min(len(gpus), len(MODES))) as executor:
-        workers = []
-        for index, mode in enumerate(MODES):
-            device = devices[index % len(devices)]
-            command = [sys.executable, "-u", "-m", "src.task2.benchmark", "--worker", mode,
-                       "--runs-dir", str(run_dir), "--seed", str(args.seed)]
-            if args.confirm:
-                command += ["--confirm", str(args.confirm.resolve())]
-            workers.append(executor.submit(
-                subprocess.run,
-                command,
-                env={**os.environ, "CUDA_VISIBLE_DEVICES": device},
-                check=True,
-            ))
-        for worker in workers:
-            worker.result()
+    commands = []
+    for mode in MODES:
+        command = [sys.executable, "-u", "-m", "src.task2.benchmark", "--worker", mode,
+                   "--runs-dir", str(run_dir), "--seed", str(args.seed)]
+        if args.confirm:
+            command += ["--confirm", str(args.confirm.resolve())]
+        commands.append(command)
+    run_on_gpus(commands, len(gpus))
     evaluate_finalists(run_dir, args.seed, target_column, selection)
 
 
