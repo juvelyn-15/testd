@@ -66,7 +66,7 @@ def run_trials(run_dir, trials, seed, target_column, worker):
         )
 
 
-def summarize(run_dir):
+def summarize(run_dir, evaluate_all=False):
     validation = pd.concat(
         [pd.read_csv(path) for path in sorted(run_dir.glob("worker_*.csv"))], ignore_index=True
     )
@@ -78,7 +78,8 @@ def summarize(run_dir):
     )
     winners.to_csv(run_dir / "winners.csv", index=False)
     rows = []
-    for row in winners.itertuples():
+    finalists = overall if evaluate_all else winners
+    for row in finalists.itertuples():
         dataset, stats = aligned_weather(row.input_length)
         checkpoint = run_dir / row.checkpoint
         config = json.loads(checkpoint.with_suffix(".json").read_text())
@@ -118,8 +119,8 @@ def main():
     if args.confirm:
         selected = pd.read_csv(args.confirm)
         trials = list(zip(selected.model, selected.architecture))
-        if len(trials) != len(MODELS) or {family for family, _ in trials} != set(MODELS):
-            parser.error("Confirmation requires one architecture for each model family.")
+        if {family for family, _ in trials} != set(MODELS) or len(set(trials)) != len(trials):
+            parser.error("Confirmation requires distinct candidates covering all three model families.")
         if any(trial not in TRIALS for trial in trials):
             parser.error("The confirmation file contains an unknown architecture.")
 
@@ -154,7 +155,7 @@ def main():
             command += ["--confirm", str(args.confirm.resolve())]
         commands.append(command)
     run_on_gpus(commands, workers)
-    summarize(run_dir)
+    summarize(run_dir, evaluate_all=args.confirm is not None)
 
 
 if __name__ == "__main__":

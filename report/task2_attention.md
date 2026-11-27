@@ -141,4 +141,4 @@ Mỗi họ giữ cửa sổ đã chọn ở benchmark trước. GRU và LSTM + a
 python -m src.task2.architecture_benchmark --runs-dir /kaggle/working/task2-architectures/member-b
 ```
 
-Lượt sàng lọc dùng seed 42 và chọn ứng viên có RMSE validation thấp nhất cho mỗi họ. Các checkpoint đối chứng dự báo độ thay đổi lấy từ benchmark trước trên cùng split và seed. Dùng `--confirm đường_dẫn/winners.csv` và `--seed` mới để chạy lại đúng các ứng viên đã chọn.
+Lượt sàng lọc dùng seed 42 để xếp hạng theo RMSE validation. Các checkpoint đối chứng dự báo độ thay đổi lấy từ benchmark trước trên cùng split và seed. Dùng `--confirm đường_dẫn/danh_sách.csv` và `--seed` mới để chạy lại đúng các ứng viên đã chọn. CSV cần cột `model` và `architecture`. Lượt lặp đánh giá test cho tất cả ứng viên trong danh sách.
