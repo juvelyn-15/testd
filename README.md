@@ -103,12 +103,16 @@ Script in đường dẫn lượt chạy và lưu checkpoint tốt nhất ngay t
 ## Task 3
 
 ```bash
-python src/task3/model.py
+python -m src.task3.train --data-dir data/task3 --device /GPU:0 \
+  --models cnn_lstm cnn_lstm_attention
 ```
 
-Sửa các hằng số ở đầu `src/task3/model.py` để đổi seed, batch size, epoch và các siêu tham số.
-Script lần lượt huấn luyện hai model: CNN encoder + LSTM decoder và CNN encoder + LSTM decoder với attention.
-Best checkpoint của từng model được lưu trong `checkpoints/task3/`.
+Default config nằm ở `configs/task3/task3.yaml`; có thể dùng `--models`,
+`--variants`, `--epochs`, `--seeds` hoặc `--config` để ghi đè khi chạy. Nếu dữ liệu local được giải nén
+theo layout `data/train/train` và `data/test/test`, có thể bỏ `--data-dir` vì
+loader tự nhận diện layout này.
+Script lần lượt huấn luyện các trial được chọn: CNN encoder + LSTM decoder và CNN encoder + LSTM decoder với attention.
+Checkpoint của từng trial được lưu trong thư mục run dưới dạng `.keras`.
 
 CNN có ba block Conv2D/MaxPooling. Decoder là LSTM tự hồi quy: khi train dùng teacher forcing, khi dự đoán thì token dự đoán ở bước trước là input cho bước sau.
 Model attention dùng output LSTM làm query để tập trung vào 16 vector đặc trưng theo chiều ngang ảnh.
@@ -127,21 +131,22 @@ Metrics số tính trên dự báo chuyển được thành số, báo riêng s�
 Metrics số không phản ánh đầy đủ lỗi ký tự hoặc leading zero.
 R²/NSE dùng cùng công thức cho target đơn và trả null nếu phương sai target bằng 0.
 
-Mỗi model lưu `metrics.json`, `predictions_train.csv`, `predictions_validation.csv`, `predictions_test.csv`, `history.json` và `loss.png`.
-Thư mục `results/task3/` có thêm `metrics_comparison.csv` và `metrics_by_split.png` để so sánh hai model trên ba tập.
+Mỗi trial lưu `metrics.json`, `predictions_train.csv`, `predictions_validation.csv`, `predictions_test.csv`, `error_analysis.csv`, `history.json`, `loss.png` và `model.keras`.
+Thư mục run có `results.csv`, `summary.csv` và thêm `winners.csv` khi dùng `--select`.
 
 ## Cấu trúc và checkpoint
 
 ```text
 src/task2/models/           src/task3/
 ├── rnn.py                 ├── data.py
-├── gru.py                 └── model.py
+├── gru.py                 ├── architectures.py
+                          └── train.py
 ├── lstm.py
 ├── bilstm.py
 └── lstm_attention.py
 ```
 
-Các file `src/task2/models/*.py` và `src/task3/model.py` là file chạy trực tiếp.
+Các file `src/task2/models/*.py` và `src/task3/train.py` là file chạy trực tiếp.
 Có thể chạy từ thư mục `DL-group5/` bằng đường dẫn file, hoặc vào thư mục model của Task 2 rồi chạy `python rnn.py`.
 Mỗi file model Task 2 chứa kiến trúc và `config`. GRU, LSTM và LSTM + attention dùng chung luồng huấn luyện trong `src/task2/train.py`.
 Phần chạy đặt trong `if __name__ == "__main__"` để import model không tự bắt đầu train.

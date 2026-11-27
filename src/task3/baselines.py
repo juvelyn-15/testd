@@ -26,6 +26,8 @@ PATIENCE = 5
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA_DIR = ROOT / "data" / "task3"
+if not DATA_DIR.exists():
+    DATA_DIR = ROOT / "data"
 RESULTS_DIR = ROOT / "results" / "task3" / "baselines"
 CHECKPOINT = ROOT / "checkpoints" / "task3" / "baselines" / "fixed_heads.keras"
 

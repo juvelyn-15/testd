@@ -34,11 +34,12 @@ def decode_tokens(tokens):
     return text
 
 
-def read_annotations(folder):
+def read_annotations(folder, annotation_file=None):
     """Read SVHN labels and bounding boxes from one train/test folder."""
     folder = Path(folder)
     records = []
-    with h5py.File(folder / "digitStruct.mat", "r") as file:
+    annotation_file = Path(annotation_file or folder / "digitStruct.mat")
+    with h5py.File(annotation_file, "r") as file:
         names = file["digitStruct/name"]
         boxes = file["digitStruct/bbox"]
         for index in range(len(names)):
@@ -62,6 +63,28 @@ def read_annotations(folder):
                 {"path": folder / name, "label": label, "bbox": (left, top, right, bottom)}
             )
     return records
+
+
+def _resolve_split(data_dir, split):
+    """Find image and annotation paths for standard and locally extracted SVHN."""
+    data_dir = Path(data_dir)
+    image_dirs = (data_dir / split, data_dir / split / split)
+    annotation_files = (
+        data_dir / split / "digitStruct.mat",
+        data_dir / split / split / "digitStruct.mat",
+        data_dir / f"{split}_digitStruct.mat",
+    )
+    for image_dir in image_dirs:
+        if not image_dir.is_dir():
+            continue
+        for annotation_file in annotation_files:
+            if annotation_file.is_file() and any(image_dir.glob("*.png")):
+                return image_dir, annotation_file
+    expected = ", ".join(str(path) for path in annotation_files)
+    raise FileNotFoundError(
+        f"Could not find SVHN {split} images and digitStruct.mat under {data_dir}. "
+        f"Checked annotations: {expected}"
+    )
 
 
 def prepare_image(image, bbox, augment=False, rng=None):
@@ -135,8 +158,10 @@ class SVHNDataset(PyDataset):
 def load_svhn(data_dir, split_seed=42):
     """Read annotations and split SVHN train data into train and validation."""
     data_dir = Path(data_dir)
-    all_train = read_annotations(data_dir / "train")
-    test = read_annotations(data_dir / "test")
+    train_dir, train_annotations = _resolve_split(data_dir, "train")
+    test_dir, test_annotations = _resolve_split(data_dir, "test")
+    all_train = read_annotations(train_dir, train_annotations)
+    test = read_annotations(test_dir, test_annotations)
     indices = np.random.default_rng(split_seed).permutation(len(all_train))
     train_count = int(0.9 * len(indices))
     records = {
