@@ -50,7 +50,7 @@ def _check_names(model_name, variant):
         raise ValueError(f"Unknown variant: {variant}")
 
 
-def image_features(image_input, hidden_size, deep=False):
+def image_features(image_input, hidden_size, deep=False, horizontal_stride=2):
     x = Conv2D(32, 3, padding="same", activation="relu")(image_input)
     x = MaxPooling2D(2)(x)
     x = Conv2D(64, 3, padding="same", activation="relu")(x)
@@ -58,9 +58,9 @@ def image_features(image_input, hidden_size, deep=False):
     x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
     if deep:
         x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
-    x = MaxPooling2D(2)(x)
+    x = MaxPooling2D((2, horizontal_stride))(x)
     x = AveragePooling2D(pool_size=(8, 1))(x)
-    return Reshape((16, hidden_size), name="horizontal_features")(x)
+    return Reshape((x.shape[2], hidden_size), name="horizontal_features")(x)
 
 
 def build_model(
