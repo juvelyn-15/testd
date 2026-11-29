@@ -22,7 +22,9 @@ INCUMBENT_VARIANTS = {
     "lstm_attention": "multihead_recent",
 }
 LOCAL_VARIANTS = ("local_mlp", "multiscale", "local_ordered", "normalized_delta")
-SCHEDULED_VARIANTS = ("scheduled", "scheduled_ema", "diurnal", "bidirectional", "step_heads")
+SCHEDULED_VARIANTS = (
+    "scheduled", "scheduled_ema", "diurnal", "bidirectional", "step_heads", "patch_history",
+)
 BOOST_VARIANTS = ("shuffled", "ema", "skip_linear", *SCHEDULED_VARIANTS, *LOCAL_VARIANTS)
 
 
@@ -66,7 +68,12 @@ def architecture_builder(family, build_baseline, variant, target_column, delta_s
             recurrent = layers.GRU if family == "gru" else layers.LSTM
             uses_attention = family == "lstm_attention"
             encoder_input = inputs
-            if model_variant == "normalized_delta":
+            if variant == "patch_history":
+                older = layers.Conv1D(n_features, kernel_size=6, strides=6)(inputs[:, :-36])
+                encoder_input = layers.Concatenate(axis=1, name="patched_history")(
+                    [older, inputs[:, -36:]]
+                )
+            elif model_variant == "normalized_delta":
                 levels = inputs[:, -36:]
                 scale = tf.keras.ops.convert_to_tensor(delta_scale, dtype="float32")
                 innovations = tf.keras.ops.clip((levels - inputs[:, -37:-1]) / scale, -8.0, 8.0)
