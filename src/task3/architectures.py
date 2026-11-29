@@ -50,6 +50,19 @@ def _check_names(model_name, variant):
         raise ValueError(f"Unknown variant: {variant}")
 
 
+def image_features(image_input, hidden_size, deep=False):
+    x = Conv2D(32, 3, padding="same", activation="relu")(image_input)
+    x = MaxPooling2D(2)(x)
+    x = Conv2D(64, 3, padding="same", activation="relu")(x)
+    x = MaxPooling2D(2)(x)
+    x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
+    if deep:
+        x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
+    x = MaxPooling2D(2)(x)
+    x = AveragePooling2D(pool_size=(8, 1))(x)
+    return Reshape((16, hidden_size), name="horizontal_features")(x)
+
+
 def build_model(
     model_name,
     max_len,
@@ -62,16 +75,7 @@ def build_model(
     image_input = Input(shape=(64, 128, 3), name="image")
     decoder_input = Input(shape=(max_len,), dtype="int32", name="decoder_input")
 
-    x = Conv2D(32, 3, padding="same", activation="relu")(image_input)
-    x = MaxPooling2D(2)(x)
-    x = Conv2D(64, 3, padding="same", activation="relu")(x)
-    x = MaxPooling2D(2)(x)
-    x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
-    if variant == "deep_cnn":
-        x = Conv2D(hidden_size, 3, padding="same", activation="relu")(x)
-    x = MaxPooling2D(2)(x)
-    x = AveragePooling2D(pool_size=(8, 1))(x)
-    encoded = Reshape((16, hidden_size), name="horizontal_features")(x)
+    encoded = image_features(image_input, hidden_size, deep=variant == "deep_cnn")
 
     if model_name == "cnn_bilstm" or variant == "bilstm_encoder":
         encoded = Bidirectional(

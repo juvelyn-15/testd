@@ -101,7 +101,10 @@ def test_score_baselines_keeps_leading_zeros(tmp_path):
 
 
 def test_run_trains_every_trial_and_writes_outputs(tiny_data, tmp_path):
-    results = run(["cnn_lstm", "cnn_gru"], ["base"], [7], tiny_config(), tiny_data, tmp_path)
+    records, max_digits = tiny_data
+    results = run(
+        ["cnn_lstm", "cnn_gru"], ["base"], [7], tiny_config(), records, max_digits, tmp_path
+    )
     trial = tmp_path / "cnn_lstm_base_seed7"
     for name in (
         "model.keras",
@@ -121,8 +124,10 @@ def test_run_trains_every_trial_and_writes_outputs(tiny_data, tmp_path):
 
 
 def test_select_scores_test_only_for_winners(tiny_data, tmp_path):
+    records, max_digits = tiny_data
     results = run(
-        ["cnn_lstm"], ["base", "deep_cnn"], [3], tiny_config(), tiny_data, tmp_path, select=True
+        ["cnn_lstm"], ["base", "deep_cnn"], [3], tiny_config(), records, max_digits, tmp_path,
+        select=True,
     )
     winners = pd.read_csv(tmp_path / "winners.csv")
     assert len(winners) == 1
