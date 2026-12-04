@@ -117,6 +117,9 @@ def train_trial(
     output_dir.mkdir(parents=True, exist_ok=True)
     checkpoint = output_dir / "model.keras"
     started = time.perf_counter()
+    effective_embedding_size = (
+        config["hidden_size"] if model_name == "cnn_transformer" else config["embedding_size"]
+    )
 
     tf.keras.backend.clear_session()
     set_seed(seed)
@@ -126,7 +129,7 @@ def train_trial(
             max_digits + 1,
             variant=variant,
             hidden_size=config["hidden_size"],
-            embedding_size=config["embedding_size"],
+            embedding_size=effective_embedding_size,
         )
         model.compile(
             optimizer=Adam(
@@ -160,6 +163,7 @@ def train_trial(
         "model": model_name,
         "variant": variant,
         "seed": seed,
+        "embedding_size_effective": effective_embedding_size,
         "parameters": model.count_params(),
         "epochs_run": len(history.history["loss"]),
         "best_epoch": int(np.argmin(history.history["val_loss"]) + 1),

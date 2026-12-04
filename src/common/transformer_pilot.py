@@ -13,23 +13,33 @@ def add_positions(sequence, length):
     return layers.Add()([sequence, layers.Embedding(length, width)(positions)])
 
 
-def encoder_block(sequence):
-    attention = layers.MultiHeadAttention(num_heads=4, key_dim=16)(sequence, sequence)
+def encoder_block(sequence, hidden_size=None):
+    """Apply one Transformer encoder block at the sequence width."""
+    hidden_size = hidden_size or int(sequence.shape[-1])
+    attention = layers.MultiHeadAttention(
+        num_heads=4, key_dim=max(hidden_size // 4, 1)
+    )(sequence, sequence)
     sequence = layers.LayerNormalization()(layers.Add()([sequence, attention]))
-    projection = layers.Dense(128, activation="relu")(sequence)
-    projection = layers.Dense(64)(projection)
+    projection = layers.Dense(hidden_size * 2, activation="relu")(sequence)
+    projection = layers.Dense(hidden_size)(projection)
     return layers.LayerNormalization()(layers.Add()([sequence, projection]))
 
 
-def decoder_block(sequence, memory, causal):
-    attention = layers.MultiHeadAttention(num_heads=4, key_dim=16)(
+def decoder_block(sequence, memory, causal, hidden_size=None):
+    """Apply one causal self-attention/cross-attention decoder block."""
+    hidden_size = hidden_size or int(sequence.shape[-1])
+    attention = layers.MultiHeadAttention(
+        num_heads=4, key_dim=max(hidden_size // 4, 1)
+    )(
         sequence, sequence, use_causal_mask=causal
     )
     sequence = layers.LayerNormalization()(layers.Add()([sequence, attention]))
-    context = layers.MultiHeadAttention(num_heads=4, key_dim=16)(sequence, memory)
+    context = layers.MultiHeadAttention(
+        num_heads=4, key_dim=max(hidden_size // 4, 1)
+    )(sequence, memory)
     sequence = layers.LayerNormalization()(layers.Add()([sequence, context]))
-    projection = layers.Dense(128, activation="relu")(sequence)
-    projection = layers.Dense(64)(projection)
+    projection = layers.Dense(hidden_size * 2, activation="relu")(sequence)
+    projection = layers.Dense(hidden_size)(projection)
     return layers.LayerNormalization()(layers.Add()([sequence, projection]))
 
 

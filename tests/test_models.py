@@ -20,6 +20,12 @@ def build_model(max_len=4, use_attention=False, hidden_size=8):
     return build_architecture(name, max_len=max_len, hidden_size=hidden_size)
 
 
+def sample_inputs_for_transformer():
+    images = np.random.default_rng(42).random((2, 64, 128, 3), dtype=np.float32)
+    decoder_input = np.array([[SOS, 0, 1, EOS], [SOS, 2, 4, 5]], dtype=np.int32)
+    return images, decoder_input
+
+
 @pytest.mark.parametrize("use_attention", [False, True])
 def test_recognizer_trains_and_reloads(use_attention, tmp_path):
     model = build_model(max_len=4, use_attention=use_attention, hidden_size=8)
@@ -38,6 +44,24 @@ def test_recognizer_trains_and_reloads(use_attention, tmp_path):
     restored = load_model(path, compile=False)
     np.testing.assert_allclose(
         restored([images, decoder_input], training=False), expected, atol=1e-6
+    )
+
+
+@pytest.mark.parametrize("variant", ["base", "deep_cnn", "wide_features"])
+def test_transformer_builds_and_reloads(variant, tmp_path):
+    model = build_architecture(
+        "cnn_transformer", max_len=4, variant=variant, hidden_size=8
+    )
+    model.compile(optimizer="adam", loss=SparseCategoricalCrossentropy(from_logits=True))
+    images, decoder_input = sample_inputs_for_transformer()
+    expected = model([images, decoder_input], training=False).numpy()
+    assert expected.shape == (2, 4, VOCAB_SIZE)
+
+    path = tmp_path / f"transformer_{variant}.keras"
+    model.save(path)
+    restored = load_model(path, compile=False)
+    np.testing.assert_allclose(
+        restored([images, decoder_input], training=False), expected, atol=1e-5
     )
 
 

@@ -45,8 +45,10 @@ def test_variants_apply_only_when_they_change_the_model():
     assert not applies("cnn_gru", "multihead_attention")
     assert not applies("cnn_bilstm", "bilstm_encoder")
     assert applies("cnn_lstm_attention", "additive_attention")
+    assert applies("cnn_transformer", "wide_features")
+    assert not applies("cnn_lstm", "wide_features")
     assert all(applies(name, "base") for name in MODELS)
-    assert len(ALL_TRIALS) == 16
+    assert len(ALL_TRIALS) == 25
 
 
 def test_unknown_names_are_rejected():
@@ -71,6 +73,9 @@ def test_every_trial_builds_with_logit_shape(name, variant):
         ("cnn_gru", "bilstm_encoder"),
         ("cnn_lstm_attention", "additive_attention"),
         ("cnn_lstm_attention", "multihead_attention"),
+        ("cnn_transformer", "base"),
+        ("cnn_transformer", "deep_cnn"),
+        ("cnn_transformer", "wide_features"),
     ],
 )
 def test_variants_reload_with_identical_outputs(name, variant, tmp_path):

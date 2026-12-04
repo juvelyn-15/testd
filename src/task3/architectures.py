@@ -19,11 +19,24 @@ from tensorflow.keras.layers import (
 )
 from tensorflow.keras.models import Model
 
+from src.common.transformer_pilot import add_positions, decoder_block, encoder_block
 from src.task3.data import VOCAB_SIZE
 
 
-MODELS = ("cnn_lstm", "cnn_gru", "cnn_bilstm", "cnn_lstm_attention")
-VARIANTS = ("base", "deep_cnn", "additive_attention", "multihead_attention")
+MODELS = (
+    "cnn_lstm",
+    "cnn_gru",
+    "cnn_bilstm",
+    "cnn_lstm_attention",
+    "cnn_transformer",
+)
+VARIANTS = (
+    "base",
+    "deep_cnn",
+    "wide_features",
+    "additive_attention",
+    "multihead_attention",
+)
 _KNOWN_VARIANTS = set(VARIANTS) | {"bilstm_encoder"}
 
 
@@ -33,9 +46,11 @@ def applies(model_name, variant):
         return False
     if variant in {"base", "deep_cnn"}:
         return True
+    if variant == "wide_features":
+        return model_name == "cnn_transformer"
     if variant in {"additive_attention", "multihead_attention"}:
         return model_name == "cnn_lstm_attention"
-    return model_name == "cnn_lstm"
+    return variant == "bilstm_encoder" and model_name == "cnn_lstm"
 
 
 def trials(models=MODELS, variants=VARIANTS):
@@ -75,7 +90,26 @@ def build_model(
     image_input = Input(shape=(64, 128, 3), name="image")
     decoder_input = Input(shape=(max_len,), dtype="int32", name="decoder_input")
 
-    encoded = image_features(image_input, hidden_size, deep=variant == "deep_cnn")
+    encoded = image_features(
+        image_input,
+        hidden_size,
+        deep=variant == "deep_cnn",
+        horizontal_stride=1 if model_name == "cnn_transformer" and variant == "wide_features" else 2,
+    )
+
+    if model_name == "cnn_transformer":
+        encoded = encoder_block(
+            add_positions(encoded, int(encoded.shape[1])), hidden_size=hidden_size
+        )
+        embedded = Embedding(VOCAB_SIZE, hidden_size, name="token_embedding")(decoder_input)
+        decoded = decoder_block(
+            add_positions(embedded, max_len),
+            encoded,
+            causal=True,
+            hidden_size=hidden_size,
+        )
+        outputs = Dense(VOCAB_SIZE, name="token_logits")(decoded)
+        return Model([image_input, decoder_input], outputs, name=f"{model_name}_{variant}")
 
     if model_name == "cnn_bilstm" or variant == "bilstm_encoder":
         encoded = Bidirectional(

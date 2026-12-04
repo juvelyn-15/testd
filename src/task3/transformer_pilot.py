@@ -6,13 +6,12 @@ from time import perf_counter
 
 import numpy as np
 import tensorflow as tf
-from tensorflow.keras import Model, layers
 from tensorflow.keras.models import load_model
 from tensorflow.keras.optimizers import Adam
 
 from src.common.training import history_rows, plot_loss, save_json, set_seed, training_callbacks
-from src.common.transformer_pilot import add_positions, check_model, decoder_block, encoder_block
-from src.task3.architectures import build_model as build_lstm, image_features
+from src.common.transformer_pilot import check_model
+from src.task3.architectures import build_model as build_architecture
 from src.task3.data import SOS, VOCAB_SIZE, load_svhn
 from src.task3.evaluate import plot_confusion
 from src.task3.train import _evaluate_splits, make_dataset
@@ -36,14 +35,16 @@ CONFIG = {
 
 
 def build_transformer(max_len, hidden_size, deep=False, horizontal_stride=2):
-    image = layers.Input(shape=(64, 128, 3), name="image")
-    tokens = layers.Input(shape=(max_len,), dtype="int32", name="decoder_input")
-    features = image_features(image, hidden_size, deep=deep, horizontal_stride=horizontal_stride)
-    encoded = encoder_block(add_positions(features, features.shape[1]))
-    embedded = layers.Embedding(VOCAB_SIZE, hidden_size)(tokens)
-    decoded = decoder_block(add_positions(embedded, max_len), encoded, causal=True)
-    logits = layers.Dense(VOCAB_SIZE, name="token_logits")(decoded)
-    return Model([image, tokens], logits, name="svhn_transformer")
+    if deep and horizontal_stride != 2:
+        raise ValueError("deep and wide Transformer pilot variants are mutually exclusive")
+    variant = "deep_cnn" if deep else "wide_features" if horizontal_stride == 1 else "base"
+    return build_architecture(
+        "cnn_transformer",
+        max_len,
+        variant=variant,
+        hidden_size=hidden_size,
+        embedding_size=hidden_size,
+    )
 
 
 def main():
@@ -87,7 +88,7 @@ def main():
 
     with tf.device(config["device"]):
         if choice == "control":
-            model = build_lstm(
+            model = build_architecture(
                 "cnn_lstm_attention", max_len,
                 hidden_size=config["hidden_size"], embedding_size=config["embedding_size"],
             )

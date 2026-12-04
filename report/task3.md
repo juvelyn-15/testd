@@ -1,14 +1,14 @@
-# Task 3 — Nhận dạng chuỗi chữ số SVHN bằng CNN encoder và RNN decoder
+# Task 3 — Nhận dạng chuỗi chữ số SVHN bằng CNN encoder và sequence decoder
 
 ## Tóm tắt trạng thái
 
-Notebook Kaggle đã được cấu hình để chạy benchmark **4 họ mô hình × 5 lựa chọn biến thể = 20 trials**, với seed 42:
+Notebook Kaggle đã được cấu hình để chạy benchmark **5 họ mô hình × 6 lựa chọn biến thể = 30 trials**, với seed 42:
 
-- Họ mô hình: `cnn_lstm`, `cnn_gru`, `cnn_bilstm`, `cnn_lstm_attention`.
-- Biến thể truyền qua CLI: `base`, `deep_cnn`, `bilstm_encoder`, `additive_attention`, `multihead_attention`.
+- Họ mô hình: `cnn_lstm`, `cnn_gru`, `cnn_bilstm`, `cnn_lstm_attention`, `cnn_transformer`.
+- Biến thể truyền qua CLI: `base`, `deep_cnn`, `bilstm_encoder`, `wide_features`, `additive_attention`, `multihead_attention`.
 - `SELECT=False`, vì vậy mỗi trial được đánh giá trên train, validation và test.
 
-Output local hiện vẫn là run Kaggle trước đó, chỉ gồm hai trial `cnn_lstm_base_seed42` và `cnn_lstm_attention_base_seed42`. Do đó các số liệu trong báo cáo dưới đây là kết quả đã có; 18 trial mở rộng chưa được ghi nhận là đã chạy cho đến khi output benchmark mới được tải về.
+Output local hiện vẫn là run Kaggle trước đó, chỉ gồm hai trial `cnn_lstm_base_seed42` và `cnn_lstm_attention_base_seed42`. Do đó các số liệu trong báo cáo dưới đây là kết quả đã có; 28 trial mở rộng chưa được ghi nhận là đã chạy cho đến khi output benchmark mới được tải về.
 
 ## 1. Dữ liệu và tiền xử lý
 
@@ -26,12 +26,14 @@ Kiến trúc chung gồm ba block Conv2D/MaxPooling, average pooling theo chiề
 | `cnn_gru` | CNN encoder + GRU decoder |
 | `cnn_bilstm` | CNN encoder + BiLSTM encoder + LSTM decoder |
 | `cnn_lstm_attention` | CNN encoder + LSTM decoder + dot-product attention |
+| `cnn_transformer` | CNN encoder + Transformer encoder-decoder causal |
 | `deep_cnn` | Thêm một Conv2D sau block CNN thứ ba |
+| `wide_features` | Với Transformer, giữ 32 vector đặc trưng ngang thay vì 16 |
 | `bilstm_encoder` | Thêm BiLSTM encoder theo logic của `build_model` |
 | `additive_attention` | Dùng `AdditiveAttention` |
 | `multihead_attention` | Dùng `MultiHeadAttention` 4 head |
 
-Trong cấu hình notebook hiện tại, `VARIANTS` gồm cả `bilstm_encoder`, nên lệnh Kaggle truyền 20 tổ hợp model–variant. Hàm `applies()` trong source mô tả các variant nào thực sự có ý nghĩa cho từng họ; vì vậy khi phân tích kết quả cần kiểm tra cả tên trial và số tham số, không chỉ đếm số dòng.
+Trong cấu hình notebook hiện tại, `VARIANTS` gồm cả `bilstm_encoder` và `wide_features`, nên lệnh Kaggle truyền 30 tổ hợp model–variant. Hàm `applies()` trong source mô tả các variant nào thực sự có ý nghĩa cho từng họ; vì vậy khi phân tích kết quả cần kiểm tra cả tên trial và số tham số, không chỉ đếm số dòng.
 
 ## 3. Cấu hình huấn luyện
 
@@ -40,7 +42,7 @@ Trong cấu hình notebook hiện tại, `VARIANTS` gồm cả `bilstm_encoder`,
 | Input | ảnh RGB `64 × 128` |
 | Output | tối đa `max_digits + 1` token, gồm EOS |
 | Hidden size | 64 |
-| Embedding size | 32 |
+| Embedding size | 32 cho decoder RNN; Transformer dùng hidden size 64 |
 | Loss | sparse categorical cross-entropy từ logits |
 | Optimizer | Adam, learning rate 0,001 |
 | Gradient clipping | global clip norm 1,0 |
@@ -102,7 +104,7 @@ Vì exact sequence chỉ tính đúng khi toàn bộ chuỗi đúng, mô hình c
 
 ## 7. Trạng thái benchmark đầy đủ
 
-Notebook mới đã sẵn sàng chạy 20 trials. Sau khi Kaggle chạy xong, cần cập nhật report bằng `results.csv` và `summary.csv` của run mới, bổ sung:
+Notebook mới đã sẵn sàng chạy 30 trials. Sau khi Kaggle chạy xong, cần cập nhật report bằng `results.csv` và `summary.csv` của run mới, bổ sung:
 
 1. Bảng validation/test của toàn bộ trial.
 2. Bảng xếp hạng theo exact sequence accuracy và CER.
@@ -123,6 +125,6 @@ Các trial mở rộng chưa được coi là có kết quả chỉ từ việc 
 ## 9. Giới hạn
 
 - Kết quả hiện có chỉ dùng một seed 42.
-- Output hiện tại chưa bao phủ 18 trial mở rộng của cấu hình benchmark mới.
+- Output hiện tại chưa bao phủ 28 trial mở rộng của cấu hình benchmark mới.
 - Metric số không phản ánh đầy đủ lỗi ký tự và leading zero.
 - Cần chạy thêm nhiều seed nếu muốn báo cáo độ ổn định bằng mean ± sample standard deviation.
